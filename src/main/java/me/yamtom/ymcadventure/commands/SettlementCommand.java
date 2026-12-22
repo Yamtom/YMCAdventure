@@ -75,7 +75,15 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
         PhaseDef phase = module.phaseManager().byId(state.currentPhaseId()).orElse(module.phaseManager().firstPhase());
         String name = (set != null && set.name() != null && !set.name().isBlank()) ? set.name() : "Покинутий форпост";
         sender.sendMessage("§6§l«" + name + "»");
-        sender.sendMessage("§7Поточна віха: §e" + phase.titleUk());
+        if (state.lifecycleState() == EventLifecycleState.PERSISTENT) {
+            if (module.isSettlementFullyRestored()) {
+                sender.sendMessage("§7Стан: §aПовністю відбудовано · постійний центр світу");
+            } else {
+                sender.sendMessage("§7Стан: §aЗасновано §8· майстри фоново завершують останні споруди (дошка контрактів відкрита)");
+            }
+        } else {
+            sender.sendMessage("§7Поточна віха: §e" + phase.titleUk());
+        }
         if (set != null && set.discovered() && set.centerX() != null && set.centerZ() != null) {
             sender.sendMessage("§7Орієнтир форпосту: §fX: " + set.centerX() + ", Z: " + set.centerZ());
         } else {
@@ -113,7 +121,8 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
                     + " §eконтрактів (у тебе зараз: §f" + done + "§e).");
             return;
         }
-        List<String> granted = module.rewardManager().claimFounderRewards(player, module.getEventWorld());
+        List<String> granted = module.rewardManager().claimFounderRewards(
+                player, module.getEventWorld(), module.isSettlementFullyRestored());
         if (granted.isEmpty()) {
             player.sendMessage("§7Ти вже отримав усі пам'ятні нагороди Засновника!");
         } else {

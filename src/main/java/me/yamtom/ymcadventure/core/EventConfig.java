@@ -52,7 +52,9 @@ public record EventConfig(
         Map<String, Integer> baseResources,
         boolean rewardsPersonal,
         boolean rewardsCollective,
-        int participationThreshold
+        int participationThreshold,
+        boolean epilogueBackgroundSelfFinish,
+        int epilogueSelfBuildIntervalHours
 ) {
 
     @SuppressWarnings("unchecked")
@@ -116,6 +118,10 @@ public record EventConfig(
         boolean rColl = bool(rew, "collective", true);
         int pThresh = num(rew, "participation_threshold", 3);
 
+        Map<String, Object> epi = map(root, "epilogue");
+        boolean epiSelfFinish = bool(epi, "background_self_finish", true);
+        int epiIntervalH = Math.max(1, num(epi, "self_build_interval_hours", 36));
+
         return new EventConfig(
                 id, name, displayName, world, zone, start, end,
                 calGates, carry,
@@ -125,7 +131,8 @@ public record EventConfig(
                 num(d2, "min", 6), num(d2, "max", 12),
                 num(d3, "min", 12), num(d3, "max", 24),
                 winDays, defP, minP, maxP, exp, Collections.unmodifiableMap(baseRes),
-                rPers, rColl, pThresh
+                rPers, rColl, pThresh,
+                epiSelfFinish, epiIntervalH
         );
     }
 

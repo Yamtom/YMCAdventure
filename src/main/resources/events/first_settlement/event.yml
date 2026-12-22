@@ -62,3 +62,7 @@ rewards:
   personal: true
   collective: true
   participation_threshold: 3
+
+epilogue:
+  background_self_finish: true
+  self_build_interval_hours: 36

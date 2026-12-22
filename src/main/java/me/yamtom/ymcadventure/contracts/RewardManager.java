@@ -62,6 +62,10 @@ public final class RewardManager {
     }
 
     public List<String> claimFounderRewards(Player player, World world) {
+        return claimFounderRewards(player, world, false);
+    }
+
+    public List<String> claimFounderRewards(Player player, World world, boolean fullyRestored) {
         UUID uuid = player.getUniqueId();
         List<String> granted = new ArrayList<>();
         if (!isEligibleForFounderRewards(uuid)) {
@@ -70,7 +74,7 @@ public final class RewardManager {
         Set<String> claimed = JsonMini.readStringSet(persistence.getRewardsClaimedJson(uuid));
 
         if (claimed.add("founders_chronicle")) {
-            giveOrDrop(player, createFoundersChronicle());
+            giveOrDrop(player, createFoundersChronicle(fullyRestored));
             granted.add("Founder's Chronicle");
         }
         if (claimed.add("founders_banner")) {
@@ -102,6 +106,10 @@ public final class RewardManager {
     }
 
     public ItemStack createFoundersChronicle() {
+        return createFoundersChronicle(false);
+    }
+
+    public ItemStack createFoundersChronicle(boolean fullyRestored) {
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(settlementId).orElse(null);
         String name = (set != null && set.name() != null && !set.name().isBlank()) ? set.name() : "Перше Поселення";
         Map<String, Integer> contributors = persistence.getContributors(1);
@@ -111,8 +119,11 @@ public final class RewardManager {
         meta.title(Component.text("Хроніка Засновників"));
         meta.author(Component.text("Староста громади"));
 
+        String statusLine = fullyRestored
+                ? "Стан: повністю відбудовано."
+                : "Стан: засновано, розбудова триває силами громади.";
         List<Component> pages = new ArrayList<>();
-        pages.add(Component.text("ХРОНІКА ЗАСНОВНИКІВ\n\nПоселення: " + name + "\n\nПеріод відновлення:\n25.12.2026 – 03.02.2027\n\nЗбудовано руками громади без жодного магічного дива — лише працею й єдністю."));
+        pages.add(Component.text("ХРОНІКА ЗАСНОВНИКІВ\n\nПоселення: " + name + "\n\nПеріод відновлення:\n25.12.2026 – 03.02.2027\n\n" + statusLine));
 
         StringBuilder sb = new StringBuilder("Учасники відновлення:\n\n");
         for (Map.Entry<String, Integer> e : contributors.entrySet()) {
