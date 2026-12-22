@@ -1,0 +1,8 @@
+name: YMCAdventure
+main: me.yamtom.YMCAdventure
+version: '0.1.0'
+api-version: '1.21.4'
+commands:
+  ymcadventure:
+    description: Версія плагіна та карта світу
+    usage: /ymcadventure
