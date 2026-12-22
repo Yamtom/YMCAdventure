@@ -4,13 +4,21 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
+import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.TileState;
+import org.bukkit.plugin.java.JavaPlugin;
 import me.yamtom.ymcadventure.core.EventConfig;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.hooks.CoreProtectHook;
@@ -18,6 +26,7 @@ import me.yamtom.ymcadventure.hooks.CoreProtectHook;
 /**
  * Пошук безпечного місця для початкового форпосту строго в межах {@code WorldBorder}
  * і розміщення руїн ({@code 00_ruin}) + зарослих стежок.
+ * Підтримує асинхронне підвантаження чанків і радіусний CoreProtect-запит без блокування основного тіку.
  */
 public final class SettlementLocator {
 
@@ -29,6 +38,7 @@ public final class SettlementLocator {
 
     private static final int PLOT_MARGIN = 2;
     private static final int HISTORY_SECONDS = 180 * 86400;
+    private static final int COREPROTECT_PLOT_RADIUS = 44;
 
     public SettlementLocator(EventConfig config, PersistenceManager persistence, ConstructionQueue queue,
                              CoreProtectHook coreProtect, Logger logger) {
@@ -43,41 +53,131 @@ public final class SettlementLocator {
         this.config = newConfig;
     }
 
-    /** @return найрівніша точка без слідів гравців або {@code null}, якщо таких немає. */
-    public int[] locateBestCenter(World world) {
+    /** @return список детермінованих точок сканування {@code {cx, cz}} усередині {@code WorldBorder}. */
+    private List<int[]> candidatePoints(World world) {
         double halfBorder = world.getWorldBorder().getSize() / 2.0;
         int maxAllowed = (int) Math.max(config.locateMinRadius(),
                 Math.min(config.locateMaxRadius(), halfBorder - config.borderSafetyMargin()));
-
-        List<int[]> candidates = new ArrayList<>(); // {score, x, z}
-
-        // Детермінований скан 16 напрямків на кількох радіусах
+        List<int[]> points = new ArrayList<>();
         for (int r = config.locateMinRadius(); r <= maxAllowed; r += 80) {
             for (int deg = 0; deg < 360; deg += 30) {
                 double rad = Math.toRadians(deg);
                 int cx = (int) Math.round(Math.cos(rad) * r);
                 int cz = (int) Math.round(Math.sin(rad) * r);
-                int centerY = world.getHighestBlockYAt(cx, cz);
-                if (centerY < 62 || centerY > 118) continue;
-
-                Block top = world.getBlockAt(cx, centerY, cz);
-                if (top.isLiquid() || top.getType() == Material.ICE || top.getType() == Material.LAVA) continue;
-
-                int minY = centerY;
-                int maxY = centerY;
-                int liquids = 0;
-                for (int dx = -24; dx <= 24; dx += 12) {
-                    for (int dz = -24; dz <= 24; dz += 12) {
-                        int y = world.getHighestBlockYAt(cx + dx, cz + dz);
-                        minY = Math.min(minY, y);
-                        maxY = Math.max(maxY, y);
-                        if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
-                    }
-                }
-                int variance = maxY - minY;
-                int score = variance * 4 + liquids * 6 + Math.abs(centerY - 72);
-                candidates.add(new int[]{score, cx, cz});
+                points.add(new int[]{cx, cz});
             }
+        }
+        return points;
+    }
+
+    /** Асинхронний пошук найкращої рівної точки без слідів гравців (не блокує Paper Watchdog). */
+    public void locateBestCenterAsync(JavaPlugin plugin, World world, Consumer<int[]> callback) {
+        List<int[]> points = candidatePoints(world);
+        List<int[]> scored = new ArrayList<>(); // {score, cx, cz}
+        scorePointRecursive(plugin, world, points, 0, scored, () -> {
+            scored.sort(Comparator.comparingInt(c -> c[0]));
+            verifyCandidateRecursive(plugin, world, scored, 0, callback);
+        });
+    }
+
+    private void scorePointRecursive(
+            JavaPlugin plugin,
+            World world,
+            List<int[]> points,
+            int index,
+            List<int[]> scored,
+            Runnable onDone
+    ) {
+        if (!plugin.isEnabled()) return;
+        if (index >= points.size()) {
+            onDone.run();
+            return;
+        }
+        int cx = points.get(index)[0];
+        int cz = points.get(index)[1];
+        Set<Long> chunkKeys = new LinkedHashSet<>();
+        for (int dx = -24; dx <= 24; dx += 12) {
+            for (int dz = -24; dz <= 24; dz += 12) {
+                chunkKeys.add(chunkKey((cx + dx) >> 4, (cz + dz) >> 4));
+            }
+        }
+        loadChunksAsync(plugin, world, chunkKeys, () -> {
+            int centerY = world.getHighestBlockYAt(cx, cz);
+            if (centerY >= 62 && centerY <= 118) {
+                Block top = world.getBlockAt(cx, centerY, cz);
+                if (!top.isLiquid() && top.getType() != Material.ICE && top.getType() != Material.LAVA) {
+                    int minY = centerY;
+                    int maxY = centerY;
+                    int liquids = 0;
+                    for (int dx = -24; dx <= 24; dx += 12) {
+                        for (int dz = -24; dz <= 24; dz += 12) {
+                            int y = world.getHighestBlockYAt(cx + dx, cz + dz);
+                            minY = Math.min(minY, y);
+                            maxY = Math.max(maxY, y);
+                            if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
+                        }
+                    }
+                    int score = (maxY - minY) * 4 + liquids * 6 + Math.abs(centerY - 72);
+                    scored.add(new int[]{score, cx, cz});
+                }
+            }
+            // Відпускаємо тік перед наступною точкою
+            Bukkit.getScheduler().runTask(plugin, () ->
+                    scorePointRecursive(plugin, world, points, index + 1, scored, onDone));
+        });
+    }
+
+    private void verifyCandidateRecursive(
+            JavaPlugin plugin,
+            World world,
+            List<int[]> scored,
+            int index,
+            Consumer<int[]> callback
+    ) {
+        if (!plugin.isEnabled()) return;
+        if (index >= scored.size()) {
+            callback.accept(null);
+            return;
+        }
+        int cx = scored.get(index)[1];
+        int cz = scored.get(index)[2];
+        world.getChunkAtAsync(cx >> 4, cz >> 4).thenRun(() ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!plugin.isEnabled()) return;
+                    int cy = world.getHighestBlockYAt(cx, cz);
+                    findConflictAsync(plugin, world, cx, cy, cz, conflict -> {
+                        if (conflict.isEmpty()) {
+                            callback.accept(new int[]{cx, cy, cz});
+                        } else {
+                            verifyCandidateRecursive(plugin, world, scored, index + 1, callback);
+                        }
+                    });
+                }));
+    }
+
+    /** Синхронний варіант (залишено для сумісності/утиліт; уникайте виклику на великому негенерованому світі). */
+    public int[] locateBestCenter(World world) {
+        List<int[]> candidates = new ArrayList<>();
+        for (int[] p : candidatePoints(world)) {
+            int cx = p[0];
+            int cz = p[1];
+            int centerY = world.getHighestBlockYAt(cx, cz);
+            if (centerY < 62 || centerY > 118) continue;
+            Block top = world.getBlockAt(cx, centerY, cz);
+            if (top.isLiquid() || top.getType() == Material.ICE || top.getType() == Material.LAVA) continue;
+            int minY = centerY;
+            int maxY = centerY;
+            int liquids = 0;
+            for (int dx = -24; dx <= 24; dx += 12) {
+                for (int dz = -24; dz <= 24; dz += 12) {
+                    int y = world.getHighestBlockYAt(cx + dx, cz + dz);
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                    if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
+                }
+            }
+            int score = (maxY - minY) * 4 + liquids * 6 + Math.abs(centerY - 72);
+            candidates.add(new int[]{score, cx, cz});
         }
         candidates.sort(Comparator.comparingInt(c -> c[0]));
         for (int[] c : candidates) {
@@ -89,8 +189,8 @@ public final class SettlementLocator {
         return null;
     }
 
-    /** Шукає на всіх восьми ділянках контейнери, рукотворні блоки та (за наявності CoreProtect) історію гравців. */
-    public Optional<String> findConflict(World world, int cx, int cy, int cz) {
+    /** Швидка перевірка лише блоків (контейнери, {@link SiteSafety#isManMade}) без запиту до CoreProtect. */
+    public Optional<String> findBlockConflict(World world, int cx, int cy, int cz) {
         for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
             NbtStructureLoader.StructureData data;
             try {
@@ -111,8 +211,7 @@ public final class SettlementLocator {
                         Material type = b.getType();
                         if (type.isAir()) continue;
                         boolean tile = type != Material.BEE_NEST && b.getState() instanceof TileState;
-                        if (tile || SiteSafety.isManMade(type.getKey().getKey())
-                                || (y == surface && coreProtect.hasPlayerEdit(b, HISTORY_SECONDS))) {
+                        if (tile || SiteSafety.isManMade(type.getKey().getKey())) {
                             return Optional.of("ділянка «" + plot.displayUk() + "»: " + type.getKey().getKey()
                                     + " на " + x + ", " + y + ", " + z);
                         }
@@ -121,6 +220,85 @@ public final class SettlementLocator {
             }
         }
         return Optional.empty();
+    }
+
+    /** Синхронна перевірка конфлікту (блоки + один радіусний запит до CoreProtect). */
+    public Optional<String> findConflict(World world, int cx, int cy, int cz) {
+        Optional<String> blockConflict = findBlockConflict(world, cx, cy, cz);
+        if (blockConflict.isPresent()) return blockConflict;
+        return coreProtect.findPlayerEditInRadius(
+                new Location(world, cx, cy, cz), COREPROTECT_PLOT_RADIUS, HISTORY_SECONDS);
+    }
+
+    /** Асинхронна перевірка конфлікту: async-підвантаження чанків → швидкий скан блоків → async CoreProtect. */
+    public void findConflictAsync(
+            JavaPlugin plugin,
+            World world,
+            int cx,
+            int cy,
+            int cz,
+            Consumer<Optional<String>> callback
+    ) {
+        Set<Long> chunkKeys = new LinkedHashSet<>();
+        for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
+            NbtStructureLoader.StructureData data;
+            try {
+                data = queue.loadStructure(plot.structureType(), ConstructionQueue.stageCount() - 1);
+            } catch (IOException e) {
+                callback.accept(Optional.of("не вдалося прочитати структуру " + plot.structureType()));
+                return;
+            }
+            int side = Math.max(data.sizeX(), data.sizeZ());
+            int minX = cx + plot.dx() - PLOT_MARGIN;
+            int maxX = cx + plot.dx() + side + PLOT_MARGIN;
+            int minZ = cz + plot.dz() - PLOT_MARGIN;
+            int maxZ = cz + plot.dz() + side + PLOT_MARGIN;
+            for (int chX = minX >> 4; chX <= maxX >> 4; chX++) {
+                for (int chZ = minZ >> 4; chZ <= maxZ >> 4; chZ++) {
+                    chunkKeys.add(chunkKey(chX, chZ));
+                }
+            }
+        }
+        loadChunksAsync(plugin, world, chunkKeys, () -> {
+            Optional<String> blockConflict = findBlockConflict(world, cx, cy, cz);
+            if (blockConflict.isPresent() || !coreProtect.isAvailable()) {
+                callback.accept(blockConflict);
+                return;
+            }
+            Location centerLoc = new Location(world, cx, cy, cz);
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                Optional<String> cpConflict = coreProtect.findPlayerEditInRadius(
+                        centerLoc, COREPROTECT_PLOT_RADIUS, HISTORY_SECONDS);
+                if (!plugin.isEnabled()) return;
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (plugin.isEnabled()) callback.accept(cpConflict);
+                });
+            });
+        });
+    }
+
+    private void loadChunksAsync(JavaPlugin plugin, World world, Set<Long> chunkKeys, Runnable onMain) {
+        if (chunkKeys.isEmpty()) {
+            onMain.run();
+            return;
+        }
+        List<CompletableFuture<Chunk>> futures = new ArrayList<>(chunkKeys.size());
+        for (long key : chunkKeys) {
+            int chX = (int) (key >> 32);
+            int chZ = (int) key;
+            futures.add(world.getChunkAtAsync(chX, chZ));
+        }
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .whenComplete((ignored, err) -> {
+                    if (!plugin.isEnabled()) return;
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (plugin.isEnabled()) onMain.run();
+                    });
+                });
+    }
+
+    private static long chunkKey(int chX, int chZ) {
+        return (((long) chX) << 32) | (chZ & 0xFFFFFFFFL);
     }
 
     private static int plotY(World world, int cy, int ox, int oz) {

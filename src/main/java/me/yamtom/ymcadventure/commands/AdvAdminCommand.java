@@ -117,23 +117,36 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if ("locate".equalsIgnoreCase(args[1])) {
-            int[] pos = module.locator().locateBestCenter(world);
-            sender.sendMessage(pos == null ? "§cМісця без слідів гравців не знайдено."
-                    : "§aНайкраще знайдене місце: §f" + pos[0] + ", " + pos[1] + ", " + pos[2]);
+            sender.sendMessage("§7Запущено асинхронний пошук безпечного місця для форпосту...");
+            long t0 = System.currentTimeMillis();
+            module.locator().locateBestCenterAsync(module.plugin(), world, pos -> {
+                long ms = System.currentTimeMillis() - t0;
+                sender.sendMessage(pos == null
+                        ? "§cМісця без слідів гравців не знайдено §8(" + ms + " мс)."
+                        : "§aНайкраще знайдене місце: §f" + pos[0] + ", " + pos[1] + ", " + pos[2]
+                                + " §8(" + ms + " мс)");
+            });
         } else if ("setcenter".equalsIgnoreCase(args[1]) && args.length >= 4) {
             try {
                 int x = Integer.parseInt(args[2]);
                 int z = Integer.parseInt(args[3]);
                 int y = world.getHighestBlockYAt(x, z);
                 boolean force = args.length >= 5 && "force".equalsIgnoreCase(args[4]);
-                Optional<String> conflict = module.locator().findConflict(world, x, y, z);
-                if (conflict.isPresent() && !force) {
-                    sender.sendMessage("§cТут є сліди гравців — " + conflict.get());
-                    sender.sendMessage("§eЯкщо це безпечно перезаписати: /advadmin settlement setcenter " + x + " " + z + " force");
+                if (force) {
+                    module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
+                    sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
                     return;
                 }
-                module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
-                sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
+                sender.sendMessage("§7Перевіряю ділянку (" + x + ", " + y + ", " + z + ")...");
+                module.locator().findConflictAsync(module.plugin(), world, x, y, z, conflict -> {
+                    if (conflict.isPresent()) {
+                        sender.sendMessage("§cТут є сліди гравців — " + conflict.get());
+                        sender.sendMessage("§eЯкщо це безпечно перезаписати: /advadmin settlement setcenter " + x + " " + z + " force");
+                        return;
+                    }
+                    module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
+                    sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
+                });
             } catch (NumberFormatException e) {
                 sender.sendMessage("§cКоординати мають бути цілими числами.");
             }

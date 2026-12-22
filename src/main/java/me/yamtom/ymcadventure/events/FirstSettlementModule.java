@@ -93,6 +93,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
 
     private boolean markerSynced = false;
     private boolean outpostBlocked = false;
+    private volatile boolean locatingOutpost = false;
 
     public FirstSettlementModule(
             JavaPlugin plugin,
@@ -314,6 +315,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
     public void reloadConfigs() {
         loadConfigs();
         outpostBlocked = false;
+        locatingOutpost = false;
         if (rewardManager != null) rewardManager.reloadDependencies(config);
         if (contractGui != null) contractGui.reloadDependencies(contractManager, phaseManager);
         if (npcManager != null) npcManager.reloadDependencies(dialogueManager, phaseManager);
@@ -325,33 +327,35 @@ public final class FirstSettlementModule implements EventModule, Listener {
     private void ensureOutpostInitialized(World world, Instant now) {
         String sid = SettlementState.DEFAULT_SETTLEMENT_ID;
         PersistenceManager.SettlementRecord existing = persistence.loadSettlement(sid).orElse(null);
-        if (outpostBlocked || (existing != null && existing.placedInitial())) {
+        if (outpostBlocked || locatingOutpost || (existing != null && existing.placedInitial())) {
             return;
         }
-        int cx, cy, cz;
+        locatingOutpost = true;
         if (existing != null && existing.centerX() != null && existing.centerY() != null && existing.centerZ() != null) {
-            cx = existing.centerX();
-            cy = existing.centerY();
-            cz = existing.centerZ();
+            int cx = existing.centerX();
+            int cy = existing.centerY();
+            int cz = existing.centerZ();
+            locator.findConflictAsync(plugin, world, cx, cy, cz, conflict -> {
+                locatingOutpost = false;
+                if (conflict.isPresent()) {
+                    outpostBlocked = true;
+                    logger.severe("[TheFirstSettlement] Форпост не розміщено: " + conflict.get());
+                    return;
+                }
+                locator.initializeOutpost(world, sid, cx, cy, cz, now);
+            });
         } else {
-            int[] best = locator.locateBestCenter(world);
-            if (best == null) {
-                outpostBlocked = true;
-                logger.severe("[TheFirstSettlement] Не знайдено місця без слідів гравців. Форпост не розміщено: "
-                        + "виберіть точку вручну — /advadmin settlement setcenter <x> <z>.");
-                return;
-            }
-            cx = best[0];
-            cy = best[1];
-            cz = best[2];
+            locator.locateBestCenterAsync(plugin, world, best -> {
+                locatingOutpost = false;
+                if (best == null) {
+                    outpostBlocked = true;
+                    logger.severe("[TheFirstSettlement] Не знайдено місця без слідів гравців. Форпост не розміщено: "
+                            + "виберіть точку вручну — /advadmin settlement setcenter <x> <z>.");
+                    return;
+                }
+                locator.initializeOutpost(world, sid, best[0], best[1], best[2], now);
+            });
         }
-        Optional<String> conflict = locator.findConflict(world, cx, cy, cz);
-        if (conflict.isPresent()) {
-            outpostBlocked = true;
-            logger.severe("[TheFirstSettlement] Форпост не розміщено: " + conflict.get());
-            return;
-        }
-        locator.initializeOutpost(world, sid, cx, cy, cz, now);
     }
 
     /** Квота фази: фіксується при першому зверненні й далі не змінюється. */
@@ -658,6 +662,10 @@ public final class FirstSettlementModule implements EventModule, Listener {
         return persistence.loadEventState(id())
                 .map(s -> s.lifecycleState() == EventLifecycleState.ACTIVE || s.lifecycleState() == EventLifecycleState.PERSISTENT)
                 .orElse(false);
+    }
+
+    public JavaPlugin plugin() {
+        return plugin;
     }
 
     public World getEventWorld() {
