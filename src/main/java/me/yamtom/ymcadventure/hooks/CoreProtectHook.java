@@ -45,13 +45,15 @@ public final class CoreProtectHook {
         return enabled;
     }
 
-    public boolean hasRecentPlayerEdit(Block block, int lookbackSeconds) {
+    /** Чи є в історії блока дія справжнього гравця (системні записи на кшталт {@code #water} не враховуються). */
+    public boolean hasPlayerEdit(Block block, int lookbackSeconds) {
         if (!enabled || api == null || block == null) return false;
         try {
             Method lookup = api.getClass().getMethod("blockLookup", Block.class, int.class);
             @SuppressWarnings("unchecked")
             List<String[]> rows = (List<String[]>) lookup.invoke(api, block, lookbackSeconds);
-            return rows != null && !rows.isEmpty();
+            // Рядок API: [0] час, [1] автор, ...
+            return rows != null && rows.stream().anyMatch(r -> r.length > 1 && !r[1].startsWith("#"));
         } catch (Throwable t) {
             return false;
         }

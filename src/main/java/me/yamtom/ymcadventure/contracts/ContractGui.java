@@ -77,6 +77,16 @@ public final class ContractGui implements Listener {
             lore.add("§7" + c.description());
             lore.add("");
             lore.add("§eВимоги:");
+            if (c.site() != null) {
+                lore.add("§f  • Дістатися місця: §e" + c.site().distance() + " блоків від поселення");
+                lore.add("§8  (натисніть, щоб дізнатися координати)");
+            }
+            if (c.nightOnly()) {
+                lore.add("§8  Зараховуються лише нічні сутички");
+            }
+            if (!c.mobs().isEmpty()) {
+                lore.add("§8  Цілі: " + String.join(", ", c.mobs()));
+            }
             for (ContractDef.Requirement r : c.requirements()) {
                 if (r.isHunt()) {
                     lore.add("§f  • Ворожі моби: §e" + r.huntHostiles());

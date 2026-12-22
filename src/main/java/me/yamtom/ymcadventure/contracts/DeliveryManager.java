@@ -16,6 +16,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.core.ResourceEconomy;
 
 /**
  * Атомарне виконання контрактів та облік здачі ресурсів (із блокуванням Creative/Spectator
@@ -59,8 +60,16 @@ public final class DeliveryManager {
             return new DeliveryResult(false, "§7Ти вже виконав це завдання.");
         }
 
-        // Якщо контракт на полювання — перевіряємо лічильник квесту
-        if ("HUNT".equals(contract.type())) {
+        // Експедиція: спершу треба дістатися цілі
+        if ("EXPEDITION".equals(contract.type())) {
+            boolean reached = persistence.loadQuestProgress(uuid, contract.id())
+                    .map(PersistenceManager.QuestProgressRecord::completed).orElse(false);
+            if (!reached) {
+                return new DeliveryResult(false, expeditionHint(player, contract.site()));
+            }
+            persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                    uuid, contract.id(), 0, 1, false, "[]", nowUtc));
+        } else if ("HUNT".equals(contract.type())) {
             int huntGoal = contract.requirements().stream().mapToInt(ContractDef.Requirement::huntHostiles).sum();
             Optional<PersistenceManager.QuestProgressRecord> qp = persistence.loadQuestProgress(uuid, contract.id());
             int cur = qp.map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
@@ -104,6 +113,27 @@ public final class DeliveryManager {
         return new DeliveryResult(true, "§a✦ Контракт «" + contract.titleUk() + "» виконано! Дякуємо за допомогу поселенню.");
     }
 
+    private String expeditionHint(Player player, ContractDef.Site site) {
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(settlementId).orElse(null);
+        if (set == null || set.centerX() == null || set.centerZ() == null) {
+            return "§eДорога туди ще невідома.";
+        }
+        int[] t = site.target(set.centerX(), set.centerZ(), player.getWorld().getWorldBorder().getSize());
+        return "§eВирушайте до точки §fX: " + t[0] + ", Z: " + t[1] + "§e, а потім повертайтеся.";
+    }
+
+    /** @return {@code true}, якщо точку досягнуто вперше в цьому циклі контракту */
+    public boolean recordExpedition(UUID playerUuid, ContractDef contract, Instant now) {
+        long nowUtc = now.getEpochSecond();
+        boolean already = persistence.loadQuestProgress(playerUuid, contract.id())
+                .map(PersistenceManager.QuestProgressRecord::completed).orElse(false);
+        Long last = persistence.getLastCompletionTime(playerUuid, contract.id());
+        if (already || (last != null && nowUtc < last + contract.cooldownHours() * 3600L)) return false;
+        persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                playerUuid, contract.id(), 1, 1, true, "[]", nowUtc));
+        return true;
+    }
+
     public int recordHostileKill(UUID playerUuid, String contractId, int goal, Instant now) {
         long nowUtc = now.getEpochSecond();
         Optional<PersistenceManager.QuestProgressRecord> curOpt = persistence.loadQuestProgress(playerUuid, contractId);
@@ -138,6 +168,9 @@ public final class DeliveryManager {
 
         contract.storageEffects().forEach((k, v) -> storage.merge(k, v, Integer::sum));
         contract.progressEffects().forEach((k, v) -> progress.merge(k, v, Integer::sum));
+        // Накопичувальний облік доставок: склад витрачається на будівництво, а квота — ні
+        contract.storageEffects().forEach((k, v) ->
+                progress.merge(ResourceEconomy.DELIVERED_PREFIX + k, v, Integer::sum));
 
         persistence.saveSettlement(new PersistenceManager.SettlementRecord(
                 cur.settlementId(), cur.name(), cur.world(),

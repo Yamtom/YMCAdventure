@@ -13,7 +13,15 @@
 | `/settlement journal` | Усі гравці | Особистий журнал: виконані контракти, фрагменти щоденника, прогрес полювання |
 | `/settlement rewards` | Усі гравці | Отримання пам'ятних нагород Засновників (*Founder's Chronicle*, *Banner*, *Pioneer's Compass*) |
 | `/settlement vote <назва>` | Усі гравці | Голосування за назву поселення (3–24 символи) |
-| `/advadmin` (`/ymcadmin`) | `ymcadventure.admin` | `status`, `verify-structures`, `settlement locate\|setcenter`, `construction list\|force-step\|resume`, `event start\|pause\|reset-timer`, `reload` |
+| `/advadmin` (`/ymcadmin`) | `ymcadventure.admin` | `status`, `verify-structures`, `settlement locate\|setcenter <x> <z> [force]`, `construction list\|force-step\|resume`, `event start\|pause\|reset-timer`, `reload` |
+
+## Ігрові правила
+
+- **Ресурси.** Квота фази масштабується під кількість активних гравців і є умовою переходу далі (разом з очками прогресу). Кожна стадія споруди списує зі складу частку квоти тієї фази, що її відкрила.
+- **Фінал.** Епілог настає за календарем, але недобудоване не з'являється безкоштовно: замовлення лишаються відкритими, споруди зводяться в міру постачання.
+- **Пригоди.** Крім постачання є полювання (зокрема нічне й на павуків) та 4 експедиції з артефактами.
+- **Захист.** Форпост не розміщується там, де є контейнери, рукотворні блоки або історія гравців у CoreProtect.
+- **Оновлення конфігів.** Файли в `plugins/YMCAdventure/events/` мають пріоритет над JAR: після оновлення видаліть старий `contracts.yml`, щоб отримати нові контракти.
 
 ## Структура проєкту
 
@@ -29,7 +37,7 @@ YMCAdventure/
 │   └── ymcadventure/
 │       ├── core/                    # Життєвий цикл, авто-таймер, фази, масштабування, SQLite
 │       ├── settlements/             # NBT-парсер, VisibilityGuard, черга будівництва, локатор
-│       ├── contracts/               # 17 контрактів + 3 сюжетні квести, GUI, нагороди
+│       ├── contracts/               # 23 контракти + 3 сюжетні квести, GUI, нагороди
 │       ├── npcs/                    # 6 ванільних Villager NPC + дієгетичні діалоги
 │       ├── hooks/                   # Reflection-хуки BlueMap та CoreProtect
 │       ├── events/                  # FirstSettlementModule
@@ -38,7 +46,7 @@ YMCAdventure/
 │   ├── plugin.yml
 │   ├── config.yml
 │   └── events/first_settlement/     # event.yml, phases.yml, contracts.yml, dialogues.yml, 32 .nbt
-└── src/test/java/me/yamtom/ymcadventure/  # 15 JUnit 5 тестів
+└── src/test/java/me/yamtom/ymcadventure/  # JUnit 5 тести
 ```
 
 ## Збірка й розгортання

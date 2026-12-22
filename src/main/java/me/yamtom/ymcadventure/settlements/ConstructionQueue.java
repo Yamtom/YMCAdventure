@@ -22,6 +22,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import me.yamtom.ymcadventure.core.EventConfig;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.core.ResourceEconomy;
 
 /**
  * Поетапний будівельний рушій (за патернами {@code Millénaire ConstructionTask} і {@code Builder}):
@@ -139,7 +140,7 @@ public final class ConstructionQueue {
     /**
      * Планує відновлення споруди (починає зі стану очікування затримки до наступної стадії).
      */
-    public void scheduleNextStageIfIdle(String settlementId, String plotId, Instant now) {
+    public void scheduleNextStageIfIdle(String settlementId, String plotId, Map<String, Integer> cost, Instant now) {
         List<PersistenceManager.ConstructionRecord> all = persistence.loadAllConstructions(settlementId);
         Optional<PersistenceManager.ConstructionRecord> opt = all.stream()
                 .filter(r -> r.projectId().equals(plotId)).findFirst();
@@ -154,6 +155,8 @@ public final class ConstructionQueue {
         if (activeCount >= config.maxConcurrentProjects()) {
             return;
         }
+        // Матеріали списуються один раз, коли стадія стає в чергу
+        if (!spendStorage(settlementId, cost)) return;
         int nextStage = rec.stageIndex() + 1;
         long nextUtc = now.getEpochSecond() + nextStageDelaySeconds(nextStage, config);
         persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
@@ -161,6 +164,21 @@ public final class ConstructionQueue {
                 rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
                 rec.stageIndex(), nextStage, "WAITING_DELAY", nextUtc, 0, 0, null
         ));
+    }
+
+    private boolean spendStorage(String settlementId, Map<String, Integer> cost) {
+        if (cost.isEmpty()) return true;
+        PersistenceManager.SettlementRecord s = persistence.loadSettlement(settlementId).orElse(null);
+        if (s == null) return false;
+        Map<String, Integer> storage = JsonMini.readIntMap(s.storageJson());
+        if (!ResourceEconomy.canAfford(storage, cost)) return false;
+        cost.forEach((k, v) -> storage.merge(k, -v, Integer::sum));
+        persistence.saveSettlement(new PersistenceManager.SettlementRecord(
+                s.settlementId(), s.name(), s.world(), s.centerX(), s.centerY(), s.centerZ(),
+                s.discovered(), s.discoveredUtc(), s.discoveredByUuid(),
+                JsonMini.toJson(storage), s.phaseProgressJson(), s.unlockedNpcsJson(), s.placedInitial()
+        ));
+        return true;
     }
 
     /**

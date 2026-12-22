@@ -9,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.yaml.snakeyaml.Yaml;
 import me.yamtom.ymcadventure.core.PhaseManager;
 
@@ -108,7 +110,21 @@ public final class ContractManager {
                 Boolean.TRUE.equals(m.get("repeatable")),
                 m.get("cooldown_hours") instanceof Number ch ? ch.intValue() : 0,
                 m.get("goal") instanceof Number g ? g.intValue() : 1,
-                m.get("reward_text") != null ? m.get("reward_text").toString() : ""
+                m.get("reward_text") != null ? m.get("reward_text").toString() : "",
+                parseSite(m.get("site")),
+                m.get("mobs") instanceof List<?> ml ? ml.stream().map(Object::toString).toList() : List.of(),
+                Boolean.TRUE.equals(m.get("night_only"))
+        );
+    }
+
+    private static ContractDef.Site parseSite(Object raw) {
+        if (!(raw instanceof Map<?, ?> m)) return null;
+        return new ContractDef.Site(
+                ((Number) m.get("distance")).intValue(),
+                ((Number) m.get("bearing")).intValue(),
+                m.get("radius") instanceof Number r ? r.intValue() : 24,
+                m.get("artifact").toString(),
+                m.get("story").toString()
         );
     }
 
@@ -118,6 +134,14 @@ public final class ContractManager {
 
     public List<ContractDef> allStoryQuests() {
         return storyQuests;
+    }
+
+    /** Ресурси, які приносить хоча б один контракт, відкритий до вказаної фази. */
+    public Set<String> storageSources(PhaseManager pm, String phaseId) {
+        return contracts.stream()
+                .filter(c -> pm.isPhaseUnlocked(phaseId, c.phase()))
+                .flatMap(c -> c.storageEffects().keySet().stream())
+                .collect(Collectors.toSet());
     }
 
     public Optional<ContractDef> byId(String id) {

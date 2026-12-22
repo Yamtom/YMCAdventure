@@ -22,8 +22,34 @@ public record ContractDef(
         boolean repeatable,
         int cooldownHours,
         int goal,
-        String rewardText
+        String rewardText,
+        Site site,          // лише для EXPEDITION
+        List<String> mobs,  // HUNT: порожньо = будь-які ворожі
+        boolean nightOnly   // HUNT: зараховувати тільки вночі
 ) {
+    /** Ціль експедиції: відстань і азимут від центру поселення. */
+    public record Site(int distance, int bearing, int radius, String artifact, String story) {
+        private static final int BORDER_MARGIN = 32;
+
+        /** @return {@code {x, z}}, притиснуті всередину світового кордону з центром у (0, 0) */
+        public int[] target(int centerX, int centerZ, double borderSize) {
+            double rad = Math.toRadians(bearing);
+            int limit = (int) Math.max(0, borderSize / 2 - BORDER_MARGIN);
+            // Азимут як на компасі: 0 = північ (-Z), 90 = схід (+X)
+            int x = centerX + (int) Math.round(Math.sin(rad) * distance);
+            int z = centerZ - (int) Math.round(Math.cos(rad) * distance);
+            return new int[]{Math.max(-limit, Math.min(limit, x)), Math.max(-limit, Math.min(limit, z))};
+        }
+    }
+
+    public int huntGoal() {
+        return requirements.stream().mapToInt(Requirement::huntHostiles).sum();
+    }
+
+    public boolean countsKill(String mobKey, boolean night) {
+        return (mobs.isEmpty() || mobs.contains(mobKey)) && (!nightOnly || night);
+    }
+
     public record Requirement(String material, String materialTag, int amount, int huntHostiles) {
         public boolean isTag() {
             return materialTag != null && !materialTag.isBlank();

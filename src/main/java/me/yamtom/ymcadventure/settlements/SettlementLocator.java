@@ -1,13 +1,19 @@
 package me.yamtom.ymcadventure.settlements;
 
+import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.logging.Logger;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.TileState;
 import me.yamtom.ymcadventure.core.EventConfig;
 import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.hooks.CoreProtectHook;
 
 /**
  * Пошук безпечного місця для початкового форпосту строго в межах {@code WorldBorder}
@@ -18,12 +24,18 @@ public final class SettlementLocator {
     private EventConfig config;
     private final PersistenceManager persistence;
     private final ConstructionQueue queue;
+    private final CoreProtectHook coreProtect;
     private final Logger logger;
 
-    public SettlementLocator(EventConfig config, PersistenceManager persistence, ConstructionQueue queue, Logger logger) {
+    private static final int PLOT_MARGIN = 2;
+    private static final int HISTORY_SECONDS = 180 * 86400;
+
+    public SettlementLocator(EventConfig config, PersistenceManager persistence, ConstructionQueue queue,
+                             CoreProtectHook coreProtect, Logger logger) {
         this.config = config;
         this.persistence = persistence;
         this.queue = queue;
+        this.coreProtect = coreProtect;
         this.logger = logger;
     }
 
@@ -31,14 +43,13 @@ public final class SettlementLocator {
         this.config = newConfig;
     }
 
+    /** @return найрівніша точка без слідів гравців або {@code null}, якщо таких немає. */
     public int[] locateBestCenter(World world) {
         double halfBorder = world.getWorldBorder().getSize() / 2.0;
         int maxAllowed = (int) Math.max(config.locateMinRadius(),
                 Math.min(config.locateMaxRadius(), halfBorder - config.borderSafetyMargin()));
 
-        int bestX = 240;
-        int bestZ = 180;
-        int bestScore = Integer.MAX_VALUE;
+        List<int[]> candidates = new ArrayList<>(); // {score, x, z}
 
         // Детермінований скан 16 напрямків на кількох радіусах
         for (int r = config.locateMinRadius(); r <= maxAllowed; r += 80) {
@@ -65,15 +76,55 @@ public final class SettlementLocator {
                 }
                 int variance = maxY - minY;
                 int score = variance * 4 + liquids * 6 + Math.abs(centerY - 72);
-                if (score < bestScore) {
-                    bestScore = score;
-                    bestX = cx;
-                    bestZ = cz;
+                candidates.add(new int[]{score, cx, cz});
+            }
+        }
+        candidates.sort(Comparator.comparingInt(c -> c[0]));
+        for (int[] c : candidates) {
+            int y = world.getHighestBlockYAt(c[1], c[2]);
+            if (findConflict(world, c[1], y, c[2]).isEmpty()) {
+                return new int[]{c[1], y, c[2]};
+            }
+        }
+        return null;
+    }
+
+    /** Шукає на всіх восьми ділянках контейнери, рукотворні блоки та (за наявності CoreProtect) історію гравців. */
+    public Optional<String> findConflict(World world, int cx, int cy, int cz) {
+        for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
+            NbtStructureLoader.StructureData data;
+            try {
+                data = queue.loadStructure(plot.structureType(), ConstructionQueue.stageCount() - 1);
+            } catch (IOException e) {
+                return Optional.of("не вдалося прочитати структуру " + plot.structureType());
+            }
+            int side = Math.max(data.sizeX(), data.sizeZ());
+            int ox = cx + plot.dx();
+            int oz = cz + plot.dz();
+            int oy = plotY(world, cy, ox, oz);
+            for (int x = ox - PLOT_MARGIN; x < ox + side + PLOT_MARGIN; x++) {
+                for (int z = oz - PLOT_MARGIN; z < oz + side + PLOT_MARGIN; z++) {
+                    int surface = world.getHighestBlockYAt(x, z);
+                    int top = Math.max(oy + data.sizeY(), surface);
+                    for (int y = oy - PLOT_MARGIN; y <= top; y++) {
+                        Block b = world.getBlockAt(x, y, z);
+                        Material type = b.getType();
+                        if (type.isAir()) continue;
+                        boolean tile = type != Material.BEE_NEST && b.getState() instanceof TileState;
+                        if (tile || SiteSafety.isManMade(type.getKey().getKey())
+                                || (y == surface && coreProtect.hasPlayerEdit(b, HISTORY_SECONDS))) {
+                            return Optional.of("ділянка «" + plot.displayUk() + "»: " + type.getKey().getKey()
+                                    + " на " + x + ", " + y + ", " + z);
+                        }
+                    }
                 }
             }
         }
-        int bestY = world.getHighestBlockYAt(bestX, bestZ);
-        return new int[]{bestX, bestY, bestZ};
+        return Optional.empty();
+    }
+
+    private static int plotY(World world, int cy, int ox, int oz) {
+        return Math.max(cy - 2, Math.min(cy + 3, world.getHighestBlockYAt(ox + 3, oz + 3)));
     }
 
     /**
@@ -86,7 +137,7 @@ public final class SettlementLocator {
         for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
             int ox = cx + plot.dx();
             int oz = cz + plot.dz();
-            int oy = Math.max(cy - 2, Math.min(cy + 3, world.getHighestBlockYAt(ox + 3, oz + 3)));
+            int oy = plotY(world, cy, ox, oz);
 
             if (plot.ruinOnStart()) {
                 queue.placeImmediate(world, plot.id(), plot.structureType(), ox, oy, oz, plot.rotation(), 0, now);

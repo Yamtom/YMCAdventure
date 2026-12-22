@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -85,6 +86,9 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage("§7Центр: §f" + set.centerX() + ", " + set.centerY() + ", " + set.centerZ());
             }
             sender.sendMessage("§7Приховані запаси: §f" + set.storageJson());
+            if (state != null) {
+                sender.sendMessage("§7Бракує до квоти етапу: §f" + module.missingResources(state.currentPhaseId(), prog));
+            }
         } else {
             sender.sendMessage("§7Поселення: §fще не ініціалізовано (очікує активації події)");
         }
@@ -114,19 +118,27 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
         }
         if ("locate".equalsIgnoreCase(args[1])) {
             int[] pos = module.locator().locateBestCenter(world);
-            sender.sendMessage("§aНайкраще знайдене місце: §f" + pos[0] + ", " + pos[1] + ", " + pos[2]);
+            sender.sendMessage(pos == null ? "§cМісця без слідів гравців не знайдено."
+                    : "§aНайкраще знайдене місце: §f" + pos[0] + ", " + pos[1] + ", " + pos[2]);
         } else if ("setcenter".equalsIgnoreCase(args[1]) && args.length >= 4) {
             try {
                 int x = Integer.parseInt(args[2]);
                 int z = Integer.parseInt(args[3]);
                 int y = world.getHighestBlockYAt(x, z);
+                boolean force = args.length >= 5 && "force".equalsIgnoreCase(args[4]);
+                Optional<String> conflict = module.locator().findConflict(world, x, y, z);
+                if (conflict.isPresent() && !force) {
+                    sender.sendMessage("§cТут є сліди гравців — " + conflict.get());
+                    sender.sendMessage("§eЯкщо це безпечно перезаписати: /advadmin settlement setcenter " + x + " " + z + " force");
+                    return;
+                }
                 module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
                 sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
             } catch (NumberFormatException e) {
                 sender.sendMessage("§cКоординати мають бути цілими числами.");
             }
         } else {
-            sender.sendMessage("§e/advadmin settlement <locate|setcenter <x> <z>>");
+            sender.sendMessage("§e/advadmin settlement <locate|setcenter <x> <z> [force]>");
         }
     }
 

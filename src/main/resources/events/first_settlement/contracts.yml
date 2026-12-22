@@ -1,5 +1,5 @@
 # ==============================================================================
-#  17 контрактів (Restoration ~50%, Supply ~30%, Adventure ~20%)
+#  23 контракти: постачання, відновлення та пригоди (полювання, локальні події, експедиції)
 #  + 3 сюжетні мініквести (echoes_of_outpost, forgotten_history, missing_supplies)
 #  Категорія визначає внесок у ресурсне сховище та прихований прогрес стадій.
 # ==============================================================================
@@ -321,6 +321,139 @@ contracts:
       progress: { foundation: 5 }
     repeatable: true
     cooldown_hours: 24
+
+  # --- Пригоди: локальні події, полювання та експедиції з артефактами ---
+  - id: night_watch
+    title: "Night Watch"
+    title_uk: "Нічна варта"
+    category: ADVENTURE
+    phase: first_hearth
+    npc: pioneer
+    type: HUNT
+    description: "Коли сутеніє, відженіть тварюк від табору."
+    night_only: true
+    requirements:
+      - hunt_hostiles: 8
+    reward:
+      - material: minecraft:emerald
+        amount: 3
+    settlement_effect:
+      storage: {}
+      progress: { first_hearth: 4 }
+    repeatable: true
+    cooldown_hours: 20
+
+  - id: spider_nests
+    title: "Webs in the Ruins"
+    title_uk: "Павутиння в руїнах"
+    category: ADVENTURE
+    phase: reclamation
+    npc: pioneer
+    type: HUNT
+    description: "Павуки обжили околиці. Без розчистки теслярі не підійдуть до руїн."
+    mobs: [spider, cave_spider]
+    requirements:
+      - hunt_hostiles: 8
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: {}
+      progress: { reclamation: 5 }
+    repeatable: true
+    cooldown_hours: 24
+
+  - id: expedition_old_road
+    title: "The Old Road"
+    title_uk: "Стара дорога"
+    category: ADVENTURE
+    phase: first_hearth
+    npc: pioneer
+    type: EXPEDITION
+    description: "Пройдіть старою дорогою на північний схід і знайдіть дорожній знак."
+    site:
+      distance: 220
+      bearing: 45
+      artifact: "Уламок дорожнього знака"
+      story: "На дошці ще читається стрілка і слово: ДІМ. Хтось дуже хотів, щоб сюди повернулися."
+    requirements: []
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: {}
+      progress: { first_hearth: 5 }
+    repeatable: true
+    cooldown_hours: 48
+
+  - id: expedition_hunters_camp
+    title: "The Hunters Camp"
+    title_uk: "Мисливська стоянка"
+    category: ADVENTURE
+    phase: reclamation
+    npc: pioneer
+    type: EXPEDITION
+    description: "На південному сході колись стояли мисливці. Перевірте, що від них лишилося."
+    site:
+      distance: 320
+      bearing: 160
+      artifact: "Мисливські нотатки"
+      story: "Звір пішов ще восени. Якщо зима буде довгою, повертаємось до криниці всі разом."
+    requirements: []
+    reward:
+      - material: minecraft:emerald
+        amount: 5
+    settlement_effect:
+      storage: {}
+      progress: { reclamation: 6 }
+    repeatable: true
+    cooldown_hours: 48
+
+  - id: expedition_lost_mine
+    title: "The Lost Diggings"
+    title_uk: "Забута копальня"
+    category: ADVENTURE
+    phase: place_to_call_home
+    npc: pioneer
+    type: EXPEDITION
+    description: "Коваль чув про стару виробку на заході. Розвідайте дорогу."
+    site:
+      distance: 420
+      bearing: 255
+      artifact: "Клеймо старого коваля"
+      story: "Залізо тут добре, та вода прибуває щоночі. Горно переносимо ближче до людей."
+    requirements: []
+    reward:
+      - material: minecraft:emerald
+        amount: 6
+    settlement_effect:
+      storage: {}
+      progress: { place_to_call_home: 6 }
+    repeatable: true
+    cooldown_hours: 48
+
+  - id: expedition_beacon
+    title: "The Far Beacon"
+    title_uk: "Далекий маяк"
+    category: ADVENTURE
+    phase: foundation
+    npc: pioneer
+    type: EXPEDITION
+    description: "Знайдіть місце сигнального вогню, з якого колись скликали переселенців."
+    site:
+      distance: 500
+      bearing: 320
+      artifact: "Попіл сигнального вогню"
+      story: "Три вогні означали: ми живі. Запаліть їх знову, коли ратуша матиме дах."
+    requirements: []
+    reward:
+      - material: minecraft:emerald
+        amount: 7
+    settlement_effect:
+      storage: {}
+      progress: { foundation: 6 }
+    repeatable: true
+    cooldown_hours: 48
 
   # --- Постійні регулярні замовлення (Epilogue / Persistent) ---
   - id: weekly_timber_order

@@ -35,7 +35,7 @@ class ContractsYamlTest {
             dm = DialogueManager.fromYaml(dIn);
         }
 
-        assertEquals(17, cm.allContracts().size(), "Очікувалось 17 контрактів");
+        assertEquals(23, cm.allContracts().size(), "Очікувалось 23 контракти");
         assertEquals(3, cm.allStoryQuests().size(), "Очікувалось 3 сюжетні мініквести");
 
         Set<String> expectedExamples = Set.of(
