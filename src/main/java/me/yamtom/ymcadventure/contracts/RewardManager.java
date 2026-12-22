@@ -1,0 +1,190 @@
+package me.yamtom.ymcadventure.contracts;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import org.bukkit.DyeColor;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.banner.Pattern;
+import org.bukkit.block.banner.PatternType;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BannerMeta;
+import org.bukkit.inventory.meta.BookMeta;
+import org.bukkit.inventory.meta.CompassMeta;
+import org.bukkit.inventory.meta.ItemMeta;
+import me.yamtom.ymcadventure.core.EventConfig;
+import me.yamtom.ymcadventure.core.JsonMini;
+import me.yamtom.ymcadventure.core.PersistenceManager;
+
+/**
+ * Видача базових винагород за контракти та горизонтальних пам'ятних нагород:
+ * <ul>
+ *   <li><b>Founder's Chronicle</b> — книга з історією та іменами учасників</li>
+ *   <li><b>Founder's Banner</b> — пам'ятний прапор поселення</li>
+ *   <li><b>Pioneer's Compass</b> — компас, прив'язаний до магнетиту в центрі поселення</li>
+ * </ul>
+ */
+public final class RewardManager {
+
+    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacySection();
+
+    private EventConfig config;
+    private final PersistenceManager persistence;
+    private final String settlementId;
+
+    public RewardManager(EventConfig config, PersistenceManager persistence, String settlementId) {
+        this.config = config;
+        this.persistence = persistence;
+        this.settlementId = settlementId;
+    }
+
+    public void reloadDependencies(EventConfig config) {
+        this.config = config;
+    }
+
+    public void grantContractRewards(Player player, ContractDef contract) {
+        for (ContractDef.RewardItem rw : contract.rewards()) {
+            Material mat = Material.matchMaterial(rw.material());
+            if (mat == null || rw.amount() <= 0) continue;
+            giveOrDrop(player, new ItemStack(mat, rw.amount()));
+        }
+    }
+
+    public boolean isEligibleForFounderRewards(UUID playerUuid) {
+        return persistence.countPlayerCompletions(playerUuid) >= config.participationThreshold();
+    }
+
+    public List<String> claimFounderRewards(Player player, World world) {
+        UUID uuid = player.getUniqueId();
+        List<String> granted = new ArrayList<>();
+        if (!isEligibleForFounderRewards(uuid)) {
+            return granted;
+        }
+        Set<String> claimed = JsonMini.readStringSet(persistence.getRewardsClaimedJson(uuid));
+
+        if (claimed.add("founders_chronicle")) {
+            giveOrDrop(player, createFoundersChronicle());
+            granted.add("Founder's Chronicle");
+        }
+        if (claimed.add("founders_banner")) {
+            giveOrDrop(player, createFoundersBanner());
+            granted.add("Founder's Banner");
+        }
+        if (claimed.add("pioneers_compass")) {
+            giveOrDrop(player, createPioneersCompass(world));
+            granted.add("Pioneer's Compass");
+        }
+        if (!granted.isEmpty()) {
+            persistence.setRewardsClaimedJson(uuid, JsonMini.toJson(claimed));
+        }
+        return granted;
+    }
+
+    public ItemStack createStarterLetter(int x, int z, String title, String author, List<String> pages) {
+        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+        BookMeta meta = (BookMeta) book.getItemMeta();
+        meta.title(Component.text(title));
+        meta.author(Component.text(author));
+        List<Component> compPages = new ArrayList<>();
+        for (String p : pages) {
+            compPages.add(Component.text(p.replace("{x}", String.valueOf(x)).replace("{z}", String.valueOf(z))));
+        }
+        meta.pages(compPages);
+        book.setItemMeta(meta);
+        return book;
+    }
+
+    public ItemStack createFoundersChronicle() {
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(settlementId).orElse(null);
+        String name = (set != null && set.name() != null && !set.name().isBlank()) ? set.name() : "Перше Поселення";
+        Map<String, Integer> contributors = persistence.getContributors(1);
+
+        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+        BookMeta meta = (BookMeta) book.getItemMeta();
+        meta.title(Component.text("Хроніка Засновників"));
+        meta.author(Component.text("Староста громади"));
+
+        List<Component> pages = new ArrayList<>();
+        pages.add(Component.text("ХРОНІКА ЗАСНОВНИКІВ\n\nПоселення: " + name + "\n\nПеріод відновлення:\n25.12.2026 – 03.02.2027\n\nЗбудовано руками громади без жодного магічного дива — лише працею й єдністю."));
+
+        StringBuilder sb = new StringBuilder("Учасники відновлення:\n\n");
+        for (Map.Entry<String, Integer> e : contributors.entrySet()) {
+            sb.append("• ").append(e.getKey()).append(" — ").append(e.getValue()).append(" контр.\n");
+        }
+        pages.add(Component.text(sb.toString()));
+        meta.pages(pages);
+        book.setItemMeta(meta);
+        return book;
+    }
+
+    public ItemStack createFoundersBanner() {
+        ItemStack banner = new ItemStack(Material.WHITE_BANNER);
+        BannerMeta meta = (BannerMeta) banner.getItemMeta();
+        meta.displayName(LEGACY.deserialize("§6§lПрапор Засновників"));
+        meta.lore(List.of(
+                LEGACY.deserialize("§7Пам'ятний стяг події §eThe First Settlement"),
+                LEGACY.deserialize("§825.12.2026 – 03.02.2027")
+        ));
+        meta.setPatterns(List.of(
+                new Pattern(DyeColor.GREEN, PatternType.GRADIENT_UP),
+                new Pattern(DyeColor.YELLOW, PatternType.RHOMBUS),
+                new Pattern(DyeColor.BROWN, PatternType.BORDER),
+                new Pattern(DyeColor.ORANGE, PatternType.TRIANGLE_BOTTOM)
+        ));
+        banner.setItemMeta(meta);
+        return banner;
+    }
+
+    public ItemStack createPioneersCompass(World world) {
+        ItemStack compass = new ItemStack(Material.COMPASS);
+        CompassMeta meta = (CompassMeta) compass.getItemMeta();
+        meta.displayName(LEGACY.deserialize("§6Компас Першопрохідця"));
+        meta.lore(List.of(
+                LEGACY.deserialize("§7Завжди вказує на центр першого поселення.")
+        ));
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(settlementId).orElse(null);
+        if (world != null && set != null && set.centerX() != null && set.centerY() != null && set.centerZ() != null) {
+            // Магнетит у шаблоні well_plaza стоїть на (origin + 4, origin + 1, origin + 6), а origin = (center - 4, center - 4)
+            Location lode = new Location(world, set.centerX(), set.centerY() + 1, set.centerZ() + 2);
+            meta.setLodestone(lode);
+            meta.setLodestoneTracked(false);
+        }
+        compass.setItemMeta(meta);
+        return compass;
+    }
+
+    public ItemStack createLoreBook(String title, String author, String text) {
+        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+        BookMeta meta = (BookMeta) book.getItemMeta();
+        meta.title(Component.text(title));
+        meta.author(Component.text(author));
+        meta.pages(List.of(Component.text(text)));
+        book.setItemMeta(meta);
+        return book;
+    }
+
+    public void giveOrDrop(Player player, ItemStack item) {
+        Map<Integer, ItemStack> overflow = player.getInventory().addItem(item);
+        for (ItemStack left : overflow.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), left);
+        }
+    }
+
+    public static ItemStack namedItem(Material mat, String title, List<String> lore) {
+        ItemStack stack = new ItemStack(mat);
+        ItemMeta meta = stack.getItemMeta();
+        meta.displayName(LEGACY.deserialize(title));
+        if (lore != null && !lore.isEmpty()) {
+            meta.lore(lore.stream().map(LEGACY::deserialize).toList());
+        }
+        stack.setItemMeta(meta);
+        return stack;
+    }
+}

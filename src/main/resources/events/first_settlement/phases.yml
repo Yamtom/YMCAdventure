@@ -1,0 +1,141 @@
+phases:
+  - id: remnants_of_the_past
+    order: 1
+    title: "I. Remnants of the Past"
+    title_uk: "Залишки минулого"
+    start_date: "2026-12-25"
+    end_date: "2026-12-29"
+    progress_target: 15
+    require_discovery: true
+    unlocked_npcs:
+      - pioneer
+    unlocked_projects: []
+    resource_weights:
+      timber: 0.0
+      stone: 0.0
+      food: 0.0
+      iron: 0.0
+      wool: 0.0
+      coal: 0.0
+
+  - id: first_hearth
+    order: 2
+    title: "II. The First Hearth"
+    title_uk: "Перше вогнище"
+    start_date: "2026-12-30"
+    end_date: "2027-01-05"
+    progress_target: 20
+    require_discovery: true
+    unlocked_npcs:
+      - pioneer
+      - quartermaster
+    unlocked_projects:
+      - warehouse
+    resource_weights:
+      timber: 0.25
+      stone: 0.05
+      food: 0.40
+      iron: 0.0
+      wool: 0.60
+      coal: 0.60
+
+  - id: reclamation
+    order: 3
+    title: "III. Reclamation"
+    title_uk: "Відновлення"
+    start_date: "2027-01-06"
+    end_date: "2027-01-15"
+    progress_target: 30
+    require_discovery: true
+    unlocked_npcs:
+      - pioneer
+      - quartermaster
+      - carpenter
+    unlocked_projects:
+      - well_plaza
+      - house_north
+      - house_south
+      - watchtower
+    resource_weights:
+      timber: 0.45
+      stone: 0.55
+      food: 0.20
+      iron: 0.25
+      wool: 0.40
+      coal: 0.40
+
+  - id: place_to_call_home
+    order: 4
+    title: "IV. A Place to Call Home"
+    title_uk: "Місце, яке можна назвати домом"
+    start_date: "2027-01-16"
+    end_date: "2027-01-25"
+    progress_target: 25
+    require_discovery: true
+    unlocked_npcs:
+      - pioneer
+      - quartermaster
+      - carpenter
+      - farmer
+      - blacksmith
+    unlocked_projects:
+      - blacksmith
+      - farm_granary
+    resource_weights:
+      timber: 0.20
+      stone: 0.25
+      food: 0.30
+      iron: 0.55
+      wool: 0.0
+      coal: 0.0
+
+  - id: foundation
+    order: 5
+    title: "V. The Foundation"
+    title_uk: "Заснування"
+    start_date: "2027-01-26"
+    end_date: "2027-02-02"
+    progress_target: 10
+    require_discovery: true
+    unlocked_npcs:
+      - pioneer
+      - quartermaster
+      - carpenter
+      - farmer
+      - blacksmith
+      - steward
+    unlocked_projects:
+      - town_hall
+    resource_weights:
+      timber: 0.10
+      stone: 0.15
+      food: 0.10
+      iron: 0.20
+      wool: 0.0
+      coal: 0.0
+
+  - id: epilogue
+    order: 6
+    title: "Epilogue — Новий початок"
+    title_uk: "Новий початок"
+    start_date: "2027-02-03"
+    end_date: "2099-12-31"
+    progress_target: 0
+    require_discovery: false
+    unlocked_npcs:
+      - pioneer
+      - quartermaster
+      - carpenter
+      - farmer
+      - blacksmith
+      - steward
+    unlocked_projects:
+      - warehouse
+      - well_plaza
+      - house_north
+      - house_south
+      - watchtower
+      - blacksmith
+      - farm_granary
+      - town_hall
+    resource_weights: {}

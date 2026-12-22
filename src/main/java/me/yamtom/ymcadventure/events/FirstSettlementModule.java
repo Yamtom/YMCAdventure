@@ -1,0 +1,576 @@
+package me.yamtom.ymcadventure.events;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.Sign;
+import org.bukkit.block.sign.Side;
+import org.bukkit.entity.Monster;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.plugin.java.JavaPlugin;
+import me.yamtom.ymcadventure.contracts.ContractDef;
+import me.yamtom.ymcadventure.contracts.ContractGui;
+import me.yamtom.ymcadventure.contracts.ContractManager;
+import me.yamtom.ymcadventure.contracts.DeliveryManager;
+import me.yamtom.ymcadventure.contracts.RewardManager;
+import me.yamtom.ymcadventure.core.ActivityScaler;
+import me.yamtom.ymcadventure.core.EventConfig;
+import me.yamtom.ymcadventure.core.EventLifecycleState;
+import me.yamtom.ymcadventure.core.EventManager;
+import me.yamtom.ymcadventure.core.EventModule;
+import me.yamtom.ymcadventure.core.JsonMini;
+import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.core.PhaseDef;
+import me.yamtom.ymcadventure.core.PhaseManager;
+import me.yamtom.ymcadventure.hooks.BlueMapHook;
+import me.yamtom.ymcadventure.hooks.CoreProtectHook;
+import me.yamtom.ymcadventure.npcs.DialogueManager;
+import me.yamtom.ymcadventure.npcs.NPCManager;
+import me.yamtom.ymcadventure.settlements.ConstructionQueue;
+import me.yamtom.ymcadventure.settlements.SettlementLocator;
+import me.yamtom.ymcadventure.settlements.SettlementState;
+
+/**
+ * Сабмод події <b>The First Settlement</b> (25.12.2026 – 03.02.2027, Europe/Kyiv).
+ * Реалізує повний життєвий цикл прологу до майбутнього Living Settlements:
+ * відкриття руїн, 5+1 етапів, адаптивне масштабування, 17 контрактів, 3 сюжетні квести,
+ * 6 ванільних NPC, відкладене будівництво 8 споруд та постійний фінальний хаб.
+ */
+public final class FirstSettlementModule implements EventModule, Listener {
+
+    private final JavaPlugin plugin;
+    private final PersistenceManager persistence;
+    private final EventManager eventManager;
+    private final BlueMapHook blueMapHook;
+    private final CoreProtectHook coreProtectHook;
+    private final Logger logger;
+
+    private EventConfig config;
+    private PhaseManager phaseManager;
+    private ActivityScaler scaler;
+    private ContractManager contractManager;
+    private RewardManager rewardManager;
+    private DeliveryManager deliveryManager;
+    private ContractGui contractGui;
+    private DialogueManager dialogueManager;
+    private NPCManager npcManager;
+    private ConstructionQueue constructionQueue;
+    private SettlementLocator locator;
+
+    private boolean markerSynced = false;
+
+    public FirstSettlementModule(
+            JavaPlugin plugin,
+            PersistenceManager persistence,
+            EventManager eventManager,
+            BlueMapHook blueMapHook,
+            CoreProtectHook coreProtectHook,
+            Logger logger
+    ) {
+        this.plugin = plugin;
+        this.persistence = persistence;
+        this.eventManager = eventManager;
+        this.blueMapHook = blueMapHook;
+        this.coreProtectHook = coreProtectHook;
+        this.logger = logger;
+        loadConfigs();
+    }
+
+    public void saveDefaultEventConfigs() {
+        String[] files = {
+                "events/first_settlement/event.yml",
+                "events/first_settlement/phases.yml",
+                "events/first_settlement/contracts.yml",
+                "events/first_settlement/dialogues.yml"
+        };
+        for (String rel : files) {
+            File target = new File(plugin.getDataFolder(), rel);
+            if (!target.exists()) {
+                plugin.saveResource(rel, false);
+            }
+        }
+    }
+
+    public void loadConfigs() {
+        saveDefaultEventConfigs();
+        try (InputStream eventIn = openConfigStream("events/first_settlement/event.yml");
+             InputStream phasesIn = openConfigStream("events/first_settlement/phases.yml");
+             InputStream contractsIn = openConfigStream("events/first_settlement/contracts.yml");
+             InputStream dialoguesIn = openConfigStream("events/first_settlement/dialogues.yml")) {
+            this.config = EventConfig.fromYaml(eventIn);
+            this.phaseManager = PhaseManager.fromYaml(phasesIn, config.timezone(), config.calendarGates());
+            this.scaler = new ActivityScaler(config);
+            this.contractManager = ContractManager.fromYaml(contractsIn);
+            this.dialogueManager = DialogueManager.fromYaml(dialoguesIn);
+        } catch (IOException e) {
+            throw new IllegalStateException("Не вдалося завантажити конфігурацію first_settlement", e);
+        }
+    }
+
+    private InputStream openConfigStream(String path) throws IOException {
+        File diskFile = new File(plugin.getDataFolder(), path);
+        if (diskFile.exists() && diskFile.isFile()) {
+            return new FileInputStream(diskFile);
+        }
+        InputStream in = plugin.getResource(path);
+        if (in == null) {
+            throw new IOException("Відсутній ресурс плагіна: " + path);
+        }
+        return in;
+    }
+
+    @Override
+    public String id() {
+        return config.id();
+    }
+
+    @Override
+    public String displayName() {
+        return config.displayName();
+    }
+
+    @Override
+    public EventConfig config() {
+        return config;
+    }
+
+    @Override
+    public void onRegister() {
+        String sid = SettlementState.DEFAULT_SETTLEMENT_ID;
+        this.rewardManager = new RewardManager(config, persistence, sid);
+        this.deliveryManager = new DeliveryManager(config.id(), sid, persistence, rewardManager);
+        this.contractGui = new ContractGui(contractManager, deliveryManager, phaseManager);
+        this.constructionQueue = new ConstructionQueue(plugin, config, persistence, logger);
+        this.locator = new SettlementLocator(config, persistence, constructionQueue, logger);
+        this.npcManager = new NPCManager(plugin, persistence, dialogueManager, phaseManager, sid, logger,
+                this::handleNpcClick);
+
+        Bukkit.getPluginManager().registerEvents(this, plugin);
+        Bukkit.getPluginManager().registerEvents(contractGui, plugin);
+        Bukkit.getPluginManager().registerEvents(npcManager, plugin);
+    }
+
+    @Override
+    public void onActivate(Instant now) {
+        logger.info("[TheFirstSettlement] Подію активовано! (" + config.startInstant() + " -> " + config.endInstant() + ")");
+        World world = getEventWorld();
+        if (world != null) {
+            ensureOutpostInitialized(world, now);
+        }
+        lockPhaseScaling(phaseManager.firstPhase(), now);
+        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eДавні шляхи відкриваються! Незабаром ви отримаєте старий лист першопрохідця."));
+    }
+
+    @Override
+    public void onPhaseEnter(PhaseDef phase, Instant now) {
+        logger.info("[TheFirstSettlement] Новий етап: " + phase.title() + " (" + phase.titleUk() + ")");
+        lockPhaseScaling(phase, now);
+        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eНова віха історії: §f" + phase.titleUk()));
+
+        World world = getEventWorld();
+        if (world != null) {
+            PersistenceManager.SettlementRecord settlement = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+            boolean discovered = settlement != null && settlement.discovered();
+            if (discovered) {
+                for (String projectId : phase.unlockedProjects()) {
+                    constructionQueue.scheduleNextStageIfIdle(SettlementState.DEFAULT_SETTLEMENT_ID, projectId, now);
+                }
+                npcManager.ensureUnlockedSpawned(world, phase.id(), true);
+            }
+        }
+    }
+
+    @Override
+    public void onTick(Instant now) {
+        World world = getEventWorld();
+        if (world == null) return;
+
+        PersistenceManager.EventStateRecord state = persistence.loadEventState(id()).orElse(null);
+        if (state == null) return;
+
+        ensureOutpostInitialized(world, now);
+        PersistenceManager.SettlementRecord settlement = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (settlement == null) return;
+
+        Map<String, Integer> phaseProgress = JsonMini.readIntMap(settlement.phaseProgressJson());
+        Optional<PhaseDef> nextOpt = phaseManager.evaluateTransition(
+                state.currentPhaseId(), now, settlement.discovered(), phaseProgress);
+        if (nextOpt.isPresent()) {
+            PhaseDef next = nextOpt.get();
+            persistence.saveEventState(new PersistenceManager.EventStateRecord(
+                    state.eventId(), state.lifecycleState(), next.id(), now.getEpochSecond(),
+                    state.epilogueFired(), state.overrideMode(), state.lockedScalingJson(), now.getEpochSecond()
+            ));
+            onPhaseEnter(next, now);
+            state = persistence.loadEventState(id()).orElse(state);
+        }
+
+        if (settlement.discovered()) {
+            // Планування розблокованих проєктів, що ще не завершені
+            PhaseDef curPhase = phaseManager.byId(state.currentPhaseId()).orElse(phaseManager.firstPhase());
+            for (PhaseDef p : phaseManager.allPhases()) {
+                if (p.order() <= curPhase.order()) {
+                    for (String proj : p.unlockedProjects()) {
+                        constructionQueue.scheduleNextStageIfIdle(SettlementState.DEFAULT_SETTLEMENT_ID, proj, now);
+                    }
+                }
+            }
+            constructionQueue.tick(world, SettlementState.DEFAULT_SETTLEMENT_ID, now);
+            npcManager.ensureUnlockedSpawned(world, state.currentPhaseId(), true);
+
+            if (!markerSynced && settlement.centerX() != null && settlement.centerY() != null && settlement.centerZ() != null) {
+                String label = settlement.name() != null && !settlement.name().isBlank() ? settlement.name() : "Перше поселення";
+                blueMapHook.updateSettlementMarker(world.getName(), label,
+                        settlement.centerX(), settlement.centerY(), settlement.centerZ(),
+                        "Історичний центр The First Settlement");
+                markerSynced = true;
+            }
+        }
+    }
+
+    @Override
+    public void onEpilogueEnter(Instant now) {
+        logger.info("[TheFirstSettlement] Перехід до Епілогу — поселення стає постійним хабом світу.");
+        String sid = SettlementState.DEFAULT_SETTLEMENT_ID;
+        PersistenceManager.SettlementRecord cur = persistence.loadSettlement(sid).orElse(null);
+        String chosenName = chooseWinningSettlementName();
+
+        if (cur != null) {
+            persistence.saveSettlement(new PersistenceManager.SettlementRecord(
+                    cur.settlementId(), chosenName, cur.world(),
+                    cur.centerX(), cur.centerY(), cur.centerZ(),
+                    true, cur.discoveredUtc() != null ? cur.discoveredUtc() : now.getEpochSecond(), cur.discoveredByUuid(),
+                    cur.storageJson(), cur.phaseProgressJson(), cur.unlockedNpcsJson(), cur.placedInitial()
+            ));
+        }
+
+        World world = getEventWorld();
+        if (world != null && cur != null && cur.centerX() != null && cur.centerY() != null && cur.centerZ() != null) {
+            placeCommemorativeSign(world, cur.centerX(), cur.centerY(), cur.centerZ(), chosenName);
+            blueMapHook.updateSettlementMarker(world.getName(), chosenName,
+                    cur.centerX(), cur.centerY(), cur.centerZ(),
+                    "Постійне NPC-поселення (засновано 2027)");
+            markerSynced = true;
+        }
+
+        persistence.loadEventState(id()).ifPresent(st -> persistence.saveEventState(
+                new PersistenceManager.EventStateRecord(
+                        st.eventId(), st.lifecycleState(), phaseManager.epiloguePhase().id(),
+                        now.getEpochSecond(), true, st.overrideMode(), st.lockedScalingJson(), now.getEpochSecond()
+                )));
+
+        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eСьогодні офіційно засновано §f«" + chosenName
+                + "»§e! Пам'ятні нагороди доступні через §f/settlement rewards§e."));
+    }
+
+    @Override
+    public void onShutdown() {
+        // SQLite flush виконується централізовано у AdventureEventsPlugin.onDisable()
+    }
+
+    public void reloadConfigs() {
+        loadConfigs();
+        if (rewardManager != null) rewardManager.reloadDependencies(config);
+        if (contractGui != null) contractGui.reloadDependencies(contractManager, phaseManager);
+        if (npcManager != null) npcManager.reloadDependencies(dialogueManager, phaseManager);
+        if (constructionQueue != null) constructionQueue.reloadConfig(config);
+        if (locator != null) locator.reloadConfig(config);
+        logger.info("[TheFirstSettlement] Конфігурацію YAML перезавантажено та застосовано до всіх менеджерів.");
+    }
+
+    private void ensureOutpostInitialized(World world, Instant now) {
+        String sid = SettlementState.DEFAULT_SETTLEMENT_ID;
+        PersistenceManager.SettlementRecord existing = persistence.loadSettlement(sid).orElse(null);
+        if (existing != null && existing.placedInitial()) {
+            return;
+        }
+        int cx, cy, cz;
+        if (existing != null && existing.centerX() != null && existing.centerY() != null && existing.centerZ() != null) {
+            cx = existing.centerX();
+            cy = existing.centerY();
+            cz = existing.centerZ();
+        } else {
+            int[] best = locator.locateBestCenter(world);
+            cx = best[0];
+            cy = best[1];
+            cz = best[2];
+        }
+        locator.initializeOutpost(world, sid, cx, cy, cz, now);
+    }
+
+    private void lockPhaseScaling(PhaseDef phase, Instant now) {
+        long since = now.getEpochSecond() - (config.activeWindowDays() * 86400L);
+        int activePlayers = persistence.countActivePlayersSince(since);
+        Map<String, Integer> quota = scaler.scaleForPhase(activePlayers, phase);
+
+        PersistenceManager.EventStateRecord cur = persistence.loadEventState(id()).orElse(null);
+        if (cur == null) return;
+        Map<String, String> allLocked = JsonMini.readStringMap(cur.lockedScalingJson());
+        allLocked.put(phase.id(), JsonMini.toJson(quota));
+        persistence.saveEventState(new PersistenceManager.EventStateRecord(
+                cur.eventId(), cur.lifecycleState(), phase.id(), now.getEpochSecond(),
+                cur.epilogueFired(), cur.overrideMode(), JsonMini.toJson(allLocked), now.getEpochSecond()
+        ));
+    }
+
+    private String chooseWinningSettlementName() {
+        Map<String, Integer> tally = persistence.tallyNameVotes();
+        if (tally.isEmpty()) {
+            return "Зоряне Вогнище";
+        }
+        return tally.keySet().iterator().next();
+    }
+
+    private void placeCommemorativeSign(World world, int cx, int cy, int cz, String settlementName) {
+        int sx = cx + 1;
+        int sz = cz - 1;
+        int sy = world.getHighestBlockYAt(sx, sz) + 1;
+        Block b = world.getBlockAt(sx, sy, sz);
+        b.setType(Material.OAK_SIGN, false);
+        if (b.getState() instanceof Sign sign) {
+            var front = sign.getSide(Side.FRONT);
+            front.line(0, Component.text("§6«" + settlementName + "»"));
+            front.line(1, Component.text("Засновано"));
+            front.line(2, Component.text("03.02.2027"));
+            front.line(3, Component.text("Громада YMC"));
+            sign.update();
+        }
+    }
+
+    private void handleNpcClick(Player player, String role, DialogueManager.NpcProfile profile) {
+        PersistenceManager.EventStateRecord state = persistence.loadEventState(id()).orElse(null);
+        String phaseId = state != null ? state.currentPhaseId() : "remnants_of_the_past";
+        PersistenceManager.SettlementRecord settlement = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        boolean hasActiveBuild = persistence.loadAllConstructions(SettlementState.DEFAULT_SETTLEMENT_ID).stream()
+                .anyMatch(c -> "BUILDING".equals(c.state()) || "WAITING_DELAY".equals(c.state()));
+
+        String line = dialogueManager.pickLine(role, phaseId, settlement, hasActiveBuild);
+        player.sendMessage(profile.displayName().replace('&', '§') + " §7» §f" + line);
+
+        // Якщо є доступні контракти для цього NPC — відкриваємо Bedrock-безпечну дошку
+        List<ContractDef> available = contractManager.availableForPhase(phaseManager, phaseId, role);
+        if (!available.isEmpty()) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline()) {
+                    contractGui.open(player, phaseId, role, profile.titleRole().isBlank() ? "Замовлення" : profile.titleRole());
+                }
+            }, 2L);
+        }
+    }
+
+    private void triggerDiscovery(Player player, PersistenceManager.SettlementRecord settlement, Instant now) {
+        String sid = SettlementState.DEFAULT_SETTLEMENT_ID;
+        Map<String, Integer> progress = new LinkedHashMap<>(JsonMini.readIntMap(settlement.phaseProgressJson()));
+        progress.merge("remnants_of_the_past", 15, Integer::sum);
+
+        persistence.saveSettlement(new PersistenceManager.SettlementRecord(
+                sid, settlement.name(), settlement.world(),
+                settlement.centerX(), settlement.centerY(), settlement.centerZ(),
+                true, now.getEpochSecond(), player.getUniqueId().toString(),
+                settlement.storageJson(), JsonMini.toJson(progress), settlement.unlockedNpcsJson(), true
+        ));
+
+        persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                player.getUniqueId(), "echoes_of_outpost", 1, 1, true, "[]", now.getEpochSecond()
+        ));
+
+        World world = getEventWorld();
+        if (world != null) {
+            Location center = new Location(world, settlement.centerX(), settlement.centerY() + 1.0, settlement.centerZ());
+            world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, center, 40, 2.0, 1.5, 2.0, 0.02);
+            world.playSound(center, Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.9f, 1.0f);
+            npcManager.ensureUnlockedSpawned(world, "remnants_of_the_past", true);
+            blueMapHook.updateSettlementMarker(world.getName(), "Перше поселення",
+                    settlement.centerX(), settlement.centerY(), settlement.centerZ(),
+                    "Відкрито гравцем " + player.getName());
+            markerSynced = true;
+        }
+        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §f" + player.getName()
+                + " §eвіднайшов покинутий форпост! Попереду — відновлення першого вогнища."));
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        Instant now = Instant.now();
+        persistence.recordPlayerSeen(player.getUniqueId(), player.getName(), now.getEpochSecond());
+
+        // Пробуджуємо авто-таймер одразу при вході (важливо для pause-when-empty-seconds: 60)
+        EventLifecycleState state = eventManager.tickModule(id());
+        if ((state == EventLifecycleState.ACTIVE || state == EventLifecycleState.PERSISTENT)
+                && !persistence.isStarterLetterGiven(player.getUniqueId())) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (!player.isOnline()) return;
+                PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+                if (set == null || set.centerX() == null || set.centerZ() == null) return;
+                DialogueManager.LetterDef letter = dialogueManager.starterLetter();
+                rewardManager.giveOrDrop(player, rewardManager.createStarterLetter(
+                        set.centerX(), set.centerZ(), letter.title(), letter.author(), letter.pages()));
+                persistence.markStarterLetterGiven(player.getUniqueId());
+                player.sendMessage("§6[Перше поселення] §eУ вашому інвентарі з'явився §f«" + letter.title() + "»§e!");
+                player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.8f, 1.0f);
+            }, 80L);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerMove(PlayerMoveEvent event) {
+        if (event.getTo() == null) return;
+        if (event.getFrom().getBlockX() == event.getTo().getBlockX()
+                && event.getFrom().getBlockZ() == event.getTo().getBlockZ()) {
+            return;
+        }
+        if (!isEventRunning()) return;
+        World world = event.getTo().getWorld();
+        if (world == null || !world.getName().equalsIgnoreCase(config.worldName())) return;
+
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (set == null || set.discovered() || set.centerX() == null || set.centerZ() == null) return;
+
+        double dx = event.getTo().getX() - set.centerX();
+        double dz = event.getTo().getZ() - set.centerZ();
+        double r = config.discoveryRadius();
+        if (dx * dx + dz * dz <= r * r) {
+            triggerDiscovery(event.getPlayer(), set, Instant.now());
+        }
+    }
+
+    @EventHandler
+    public void onInteractBlock(PlayerInteractEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        Block block = event.getClickedBlock();
+        if (block == null || !isEventRunning()) return;
+        World world = block.getWorld();
+        if (!world.getName().equalsIgnoreCase(config.worldName())) return;
+
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (set == null || set.centerX() == null || set.centerZ() == null) return;
+
+        Player player = event.getPlayer();
+        int bx = block.getX();
+        int bz = block.getZ();
+
+        // Дошка контрактів на ратуші (кафедра або табличка)
+        if (block.getType() == Material.LECTERN || block.getType() == Material.OAK_WALL_SIGN) {
+            SettlementState.PlotDef hall = SettlementState.BY_ID.get("town_hall");
+            if (hall != null) {
+                int hx = set.centerX() + hall.dx() + 6;
+                int hz = set.centerZ() + hall.dz() + 4;
+                if (Math.abs(bx - hx) <= 10 && Math.abs(bz - hz) <= 10) {
+                    event.setCancelled(true);
+                    String phaseId = persistence.loadEventState(id())
+                            .map(PersistenceManager.EventStateRecord::currentPhaseId)
+                            .orElse("remnants_of_the_past");
+                    contractGui.open(player, phaseId, null, "Дошка контрактів");
+                    return;
+                }
+            }
+        }
+
+        // 3 схованки фрагментів щоденника (криниця, вежа, склад)
+        if (!set.discovered()) return;
+        String[] plotIds = {"well_plaza", "watchtower", "warehouse"};
+        List<DialogueManager.FragmentDef> frags = dialogueManager.fragments();
+        for (int i = 0; i < Math.min(plotIds.length, frags.size()); i++) {
+            SettlementState.PlotDef p = SettlementState.BY_ID.get(plotIds[i]);
+            if (p == null) continue;
+            int px = set.centerX() + p.dx() + 3;
+            int pz = set.centerZ() + p.dz() + 3;
+            if (Math.abs(bx - px) <= 6 && Math.abs(bz - pz) <= 6
+                    && (block.getType() == Material.BARREL || block.getType() == Material.CHEST
+                    || block.getType() == Material.LECTERN || block.getType() == Material.COBBLESTONE_WALL)) {
+                String fragId = "frag_" + (i + 1);
+                boolean added = deliveryManager.recordFragment(player.getUniqueId(), fragId, frags.size(), Instant.now());
+                if (added) {
+                    DialogueManager.FragmentDef def = frags.get(i);
+                    rewardManager.giveOrDrop(player, rewardManager.createLoreBook(def.title(), "Колишній мешканець", def.text()));
+                    player.sendMessage("§6✦ Знайдено: §f" + def.title());
+                    player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 1.0f, 1.1f);
+                    if (persistence.loadQuestProgress(player.getUniqueId(), "a_forgotten_history")
+                            .map(PersistenceManager.QuestProgressRecord::completed).orElse(false)) {
+                        contractManager.byId("a_forgotten_history").ifPresent(deliveryManager::applySettlementEffect);
+                        player.sendMessage("§a✦ Усі фрагменти щоденника зібрано! Історія форпосту відновлена.");
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    @EventHandler
+    public void onEntityDeath(EntityDeathEvent event) {
+        if (!(event.getEntity() instanceof Monster)) return;
+        Player killer = event.getEntity().getKiller();
+        if (killer == null || !isEventRunning()) return;
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (set == null || !set.discovered() || set.centerX() == null || set.centerZ() == null) return;
+        if (!event.getEntity().getWorld().getName().equalsIgnoreCase(config.worldName())) return;
+
+        double dx = event.getEntity().getLocation().getX() - set.centerX();
+        double dz = event.getEntity().getLocation().getZ() - set.centerZ();
+        double maxR = config.settlementRadius() + 48.0;
+        if (dx * dx + dz * dz > maxR * maxR) return;
+
+        int progress = deliveryManager.recordHostileKill(killer.getUniqueId(), "eyes_in_the_dark", 15, Instant.now());
+        killer.sendActionBar(Component.text("§eЗахист околиць: §f" + progress + " / 15"));
+    }
+
+    private boolean isEventRunning() {
+        return persistence.loadEventState(id())
+                .map(s -> s.lifecycleState() == EventLifecycleState.ACTIVE || s.lifecycleState() == EventLifecycleState.PERSISTENT)
+                .orElse(false);
+    }
+
+    public World getEventWorld() {
+        return Bukkit.getWorld(config.worldName());
+    }
+
+    public PhaseManager phaseManager() {
+        return phaseManager;
+    }
+
+    public ContractManager contractManager() {
+        return contractManager;
+    }
+
+    public RewardManager rewardManager() {
+        return rewardManager;
+    }
+
+    public ConstructionQueue constructionQueue() {
+        return constructionQueue;
+    }
+
+    public SettlementLocator locator() {
+        return locator;
+    }
+
+    public CoreProtectHook coreProtectHook() {
+        return coreProtectHook;
+    }
+}

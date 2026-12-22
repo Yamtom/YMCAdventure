@@ -1,0 +1,195 @@
+package me.yamtom.ymcadventure.contracts;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.bukkit.GameMode;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Tag;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import me.yamtom.ymcadventure.core.JsonMini;
+import me.yamtom.ymcadventure.core.PersistenceManager;
+
+/**
+ * Атомарне виконання контрактів та облік здачі ресурсів (із блокуванням Creative/Spectator
+ * за патерном {@code FrontierContracts}, замороженими квитанціями та записом у {@code ledger_history}).
+ */
+public final class DeliveryManager {
+
+    private final String eventId;
+    private final String settlementId;
+    private final PersistenceManager persistence;
+    private final RewardManager rewardManager;
+
+    public DeliveryManager(String eventId, String settlementId,
+                           PersistenceManager persistence, RewardManager rewardManager) {
+        this.eventId = eventId;
+        this.settlementId = settlementId;
+        this.persistence = persistence;
+        this.rewardManager = rewardManager;
+    }
+
+    public record DeliveryResult(boolean success, String messageUk) {}
+
+    public DeliveryResult tryComplete(Player player, ContractDef contract, Instant now) {
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return new DeliveryResult(false, "§cУ режимі творчості або спостерігача здавати контракти заборонено.");
+        }
+        UUID uuid = player.getUniqueId();
+        long nowUtc = now.getEpochSecond();
+
+        // Перевірка cooldown
+        if (contract.cooldownHours() > 0) {
+            Long last = persistence.getLastCompletionTime(uuid, contract.id());
+            if (last != null) {
+                long readyAt = last + contract.cooldownHours() * 3600L;
+                if (nowUtc < readyAt) {
+                    long mins = Math.max(1, (readyAt - nowUtc + 59) / 60);
+                    return new DeliveryResult(false, "§eЦей контракт на перерві. Спробуй знову через ~" + mins + " хв.");
+                }
+            }
+        } else if (!contract.repeatable() && persistence.getLastCompletionTime(uuid, contract.id()) != null) {
+            return new DeliveryResult(false, "§7Ти вже виконав це завдання.");
+        }
+
+        // Якщо контракт на полювання — перевіряємо лічильник квесту
+        if ("HUNT".equals(contract.type())) {
+            int huntGoal = contract.requirements().stream().mapToInt(ContractDef.Requirement::huntHostiles).sum();
+            Optional<PersistenceManager.QuestProgressRecord> qp = persistence.loadQuestProgress(uuid, contract.id());
+            int cur = qp.map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
+            if (cur < huntGoal) {
+                return new DeliveryResult(false, "§eПрогрес полювання: §f" + cur + " / " + huntGoal + "§e ворожих мобів біля поселення.");
+            }
+            // Скидаємо лічильник для повторного циклу
+            persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                    uuid, contract.id(), 0, huntGoal, true, "[]", nowUtc
+            ));
+        } else {
+            // Перевіряємо наявність усіх потрібних предметів (атомарно перед вилученням)
+            PlayerInventory inv = player.getInventory();
+            for (ContractDef.Requirement req : contract.requirements()) {
+                int have = countMatching(inv, req);
+                if (have < req.amount()) {
+                    String needLabel = req.isTag() ? req.materialTag() : req.material();
+                    return new DeliveryResult(false,
+                            "§cБракує предметів: §f" + needLabel.replace("minecraft:", "")
+                                    + " §7(" + have + " / " + req.amount() + ")");
+                }
+            }
+            // Вилучаємо предмети
+            for (ContractDef.Requirement req : contract.requirements()) {
+                removeMatching(inv, req, req.amount());
+                persistence.appendLedger(
+                        nowUtc, eventId, settlementId, "contracts", uuid,
+                        req.isTag() ? req.materialTag() : req.material(),
+                        contract.category().toLowerCase(), req.amount(), contract.id()
+                );
+            }
+        }
+
+        // Записуємо виконання та оновлюємо приховані запаси/прогрес поселення
+        persistence.recordPlayerSeen(uuid, player.getName(), nowUtc);
+        persistence.recordContractCompletion(eventId, contract.id(), uuid, 1, nowUtc);
+        applySettlementEffect(contract);
+
+        // Видаємо горизонтальні / базові винагороди
+        rewardManager.grantContractRewards(player, contract);
+        return new DeliveryResult(true, "§a✦ Контракт «" + contract.titleUk() + "» виконано! Дякуємо за допомогу поселенню.");
+    }
+
+    public int recordHostileKill(UUID playerUuid, String contractId, int goal, Instant now) {
+        long nowUtc = now.getEpochSecond();
+        Optional<PersistenceManager.QuestProgressRecord> curOpt = persistence.loadQuestProgress(playerUuid, contractId);
+        int next = Math.min(goal, curOpt.map(PersistenceManager.QuestProgressRecord::progress).orElse(0) + 1);
+        persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                playerUuid, contractId, next, goal, next >= goal, "[]", nowUtc
+        ));
+        return next;
+    }
+
+    public boolean recordFragment(UUID playerUuid, String fragmentId, int totalGoal, Instant now) {
+        long nowUtc = now.getEpochSecond();
+        Optional<PersistenceManager.QuestProgressRecord> curOpt = persistence.loadQuestProgress(playerUuid, "a_forgotten_history");
+        Set<String> found = curOpt.map(r -> JsonMini.readStringSet(r.fragmentsJson()))
+                .orElseGet(java.util.LinkedHashSet::new);
+        boolean added = found.add(fragmentId);
+        if (!added) return false;
+        boolean done = found.size() >= totalGoal;
+        persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                playerUuid, "a_forgotten_history", found.size(), totalGoal, done, JsonMini.toJson(found), nowUtc
+        ));
+        return true;
+    }
+
+    public void applySettlementEffect(ContractDef contract) {
+        PersistenceManager.SettlementRecord cur = persistence.loadSettlement(settlementId).orElse(
+                new PersistenceManager.SettlementRecord(settlementId, null, "adventure",
+                        null, null, null, false, null, null, "{}", "{}", "[]", false)
+        );
+        Map<String, Integer> storage = new LinkedHashMap<>(JsonMini.readIntMap(cur.storageJson()));
+        Map<String, Integer> progress = new LinkedHashMap<>(JsonMini.readIntMap(cur.phaseProgressJson()));
+
+        contract.storageEffects().forEach((k, v) -> storage.merge(k, v, Integer::sum));
+        contract.progressEffects().forEach((k, v) -> progress.merge(k, v, Integer::sum));
+
+        persistence.saveSettlement(new PersistenceManager.SettlementRecord(
+                cur.settlementId(), cur.name(), cur.world(),
+                cur.centerX(), cur.centerY(), cur.centerZ(),
+                cur.discovered(), cur.discoveredUtc(), cur.discoveredByUuid(),
+                JsonMini.toJson(storage), JsonMini.toJson(progress), cur.unlockedNpcsJson(), cur.placedInitial()
+        ));
+    }
+
+    public static boolean matchesRequirement(Material mat, ContractDef.Requirement req) {
+        if (mat == null || mat == Material.AIR) return false;
+        if (req.isTag()) {
+            return switch (req.materialTag()) {
+                case "minecraft:logs" -> Tag.LOGS.isTagged(mat);
+                case "minecraft:wool" -> Tag.WOOL.isTagged(mat);
+                case "minecraft:planks" -> Tag.PLANKS.isTagged(mat);
+                default -> false;
+            };
+        }
+        if (req.material() == null) return false;
+        Material target = Material.matchMaterial(req.material());
+        return target != null && mat == target;
+    }
+
+    private int countMatching(PlayerInventory inv, ContractDef.Requirement req) {
+        int total = 0;
+        for (ItemStack item : inv.getStorageContents()) {
+            if (item != null && matchesRequirement(item.getType(), req)) {
+                total += item.getAmount();
+            }
+        }
+        return total;
+    }
+
+    private void removeMatching(PlayerInventory inv, ContractDef.Requirement req, int amount) {
+        int remaining = amount;
+        ItemStack[] contents = inv.getStorageContents();
+        for (int i = 0; i < contents.length && remaining > 0; i++) {
+            ItemStack item = contents[i];
+            if (item == null || !matchesRequirement(item.getType(), req)) continue;
+            int take = Math.min(remaining, item.getAmount());
+            if (take >= item.getAmount()) {
+                contents[i] = null;
+            } else {
+                item.setAmount(item.getAmount() - take);
+            }
+            remaining -= take;
+        }
+        inv.setStorageContents(contents);
+    }
+
+    public static NamespacedKey keyOf(String s) {
+        return NamespacedKey.fromString(s);
+    }
+}

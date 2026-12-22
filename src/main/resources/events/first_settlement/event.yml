@@ -1,0 +1,64 @@
+id: first_settlement
+name: "The First Settlement"
+display_name: "Перше поселення"
+world: adventure
+
+schedule:
+  timezone: Europe/Kyiv
+  start: "2026-12-25T00:00:00"
+  end: "2027-02-03T00:00:00"
+
+progression:
+  scope: server
+  mode: hybrid
+  calendar_gates: true
+  carry_unfinished_projects: true
+
+settlement:
+  radius: 96
+  max_concurrent_projects: 2
+  autonomous_growth: false
+  # Зона пошуку початкового форпосту відносно (0,0), строго всередині border 2000x2000
+  locate_min_radius: 180
+  locate_max_radius: 580
+  border_safety_margin: 96
+  discovery_radius: 36
+
+construction:
+  check_interval_ticks: 1200
+  minimum_player_distance: 128
+  require_untracked_chunks: true
+  blocks_per_tick: 64
+  preserve_player_blocks: true
+  retry_delay_seconds: 60
+  max_failed_attempts: 3
+  # Затримки переходу між станами (години)
+  delays_hours:
+    ruin_to_prep:
+      min: 2
+      max: 6
+    prep_to_building:
+      min: 6
+      max: 12
+    building_to_complete:
+      min: 12
+      max: 24
+
+scaling:
+  active_window_days: 14
+  default_active_players: 4
+  min_players: 1
+  max_players: 20
+  exponent: 0.65
+  base_resources:
+    timber: 512
+    stone: 768
+    food: 256
+    iron: 64
+    wool: 96
+    coal: 128
+
+rewards:
+  personal: true
+  collective: true
+  participation_threshold: 3

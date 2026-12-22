@@ -1,0 +1,400 @@
+package me.yamtom.ymcadventure.settlements;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.Container;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.plugin.java.JavaPlugin;
+import me.yamtom.ymcadventure.core.EventConfig;
+import me.yamtom.ymcadventure.core.JsonMini;
+import me.yamtom.ymcadventure.core.PersistenceManager;
+
+/**
+ * Поетапний будівельний рушій (за патернами {@code Millénaire ConstructionTask} і {@code Builder}):
+ * <ul>
+ *   <li>Абсолютні часові затримки між стадіями: {@code 00_ruin -> 01_prep (2–6h) -> 02_building (6–12h) -> 03_complete (12–24h)}</li>
+ *   <li>Перевірка видимості через {@link VisibilityGuard}</li>
+ *   <li>Захист блоків і контейнерів гравців ({@code preserve_player_blocks})</li>
+ *   <li>2-прохідна вставка по {@code blocks_per_tick: 64} із збереженням курсора в SQLite</li>
+ * </ul>
+ */
+public final class ConstructionQueue {
+
+    public static final String[] STAGE_NAMES = {"00_ruin", "01_prep", "02_building", "03_complete"};
+
+    private final JavaPlugin plugin;
+    private EventConfig config;
+    private final PersistenceManager persistence;
+    private VisibilityGuard visibilityGuard;
+    private final Logger logger;
+    private final Map<String, NbtStructureLoader.StructureData> structureCache = new LinkedHashMap<>();
+    private final Map<String, ActiveBatch> activeBatches = new LinkedHashMap<>();
+
+    private static final java.util.Set<Material> NATURAL_IGNORED_BLOCKS = java.util.Set.of(
+            Material.SHORT_GRASS, Material.TALL_GRASS, Material.SNOW, Material.WATER,
+            Material.OAK_LEAVES, Material.BIRCH_LEAVES, Material.SPRUCE_LEAVES,
+            Material.DANDELION, Material.POPPY, Material.FERN, Material.DEAD_BUSH,
+            Material.VINE, Material.MOSS_CARPET
+    );
+
+    private record ActiveBatch(
+            PersistenceManager.ConstructionRecord record,
+            List<NbtStructureLoader.PlacedBlock> orderedBlocks,
+            int cursor,
+            int sizeX,
+            int sizeZ
+    ) {}
+
+    public ConstructionQueue(JavaPlugin plugin, EventConfig config, PersistenceManager persistence, Logger logger) {
+        this.plugin = plugin;
+        this.config = config;
+        this.persistence = persistence;
+        this.visibilityGuard = new VisibilityGuard(config.minimumPlayerDistance(), config.requireUntrackedChunks());
+        this.logger = logger;
+    }
+
+    public void reloadConfig(EventConfig newConfig) {
+        this.config = newConfig;
+        this.visibilityGuard = new VisibilityGuard(newConfig.minimumPlayerDistance(), newConfig.requireUntrackedChunks());
+    }
+
+    public NbtStructureLoader.StructureData loadStructure(String structureType, int stageIndex) throws IOException {
+        int clamped = Math.max(0, Math.min(STAGE_NAMES.length - 1, stageIndex));
+        String key = structureType + "/" + STAGE_NAMES[clamped];
+        NbtStructureLoader.StructureData cached = structureCache.get(key);
+        if (cached != null) return cached;
+
+        String resPath = "events/first_settlement/structures/" + key + ".nbt";
+        try (InputStream in = plugin.getResource(resPath)) {
+            if (in == null) {
+                throw new IOException("Не знайдено NBT-ресурс: " + resPath);
+            }
+            NbtStructureLoader.StructureData data = NbtStructureLoader.load(in);
+            structureCache.put(key, data);
+            return data;
+        }
+    }
+
+    /**
+     * Запускає самоперевірку всіх 32 {@code .nbt} файлів проти живого реєстру {@link Bukkit#createBlockData(String)}.
+     */
+    public List<String> verifyAllStructuresLive() {
+        List<String> errors = new ArrayList<>();
+        int verified = 0;
+        for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
+            for (int st = 0; st < STAGE_NAMES.length; st++) {
+                String label = plot.structureType() + "/" + STAGE_NAMES[st] + ".nbt";
+                try {
+                    NbtStructureLoader.StructureData data = loadStructure(plot.structureType(), st);
+                    if (data.dataVersion() != 5023) {
+                        errors.add(label + ": очікувався DataVersion 5023, отримано " + data.dataVersion());
+                    }
+                    for (NbtStructureLoader.PlacedBlock b : data.blocks()) {
+                        Bukkit.createBlockData(b.blockState());
+                    }
+                    verified++;
+                } catch (Exception e) {
+                    errors.add(label + ": " + e.getMessage());
+                }
+            }
+        }
+        logger.info("[AdventureEvents] Перевірка NBT: успішно " + verified + "/32, помилок: " + errors.size());
+        return errors;
+    }
+
+    /**
+     * Розраховує випадкову затримку переходу в секундах (за конфігом).
+     */
+    public static long nextStageDelaySeconds(int targetStage, EventConfig cfg) {
+        int minH;
+        int maxH;
+        if (targetStage <= 1) {
+            minH = cfg.ruinToPrepMinH();
+            maxH = cfg.ruinToPrepMaxH();
+        } else if (targetStage == 2) {
+            minH = cfg.prepToBuildingMinH();
+            maxH = cfg.prepToBuildingMaxH();
+        } else {
+            minH = cfg.buildingToCompleteMinH();
+            maxH = cfg.buildingToCompleteMaxH();
+        }
+        int hours = minH >= maxH ? minH : ThreadLocalRandom.current().nextInt(minH, maxH + 1);
+        return hours * 3600L;
+    }
+
+    /**
+     * Планує відновлення споруди (починає зі стану очікування затримки до наступної стадії).
+     */
+    public void scheduleNextStageIfIdle(String settlementId, String plotId, Instant now) {
+        List<PersistenceManager.ConstructionRecord> all = persistence.loadAllConstructions(settlementId);
+        Optional<PersistenceManager.ConstructionRecord> opt = all.stream()
+                .filter(r -> r.projectId().equals(plotId)).findFirst();
+        if (opt.isEmpty()) return;
+        PersistenceManager.ConstructionRecord rec = opt.get();
+        if (rec.stageIndex() >= STAGE_NAMES.length - 1) return;
+        if (!"IDLE".equals(rec.state())) return;
+
+        long activeCount = all.stream()
+                .filter(r -> "WAITING_DELAY".equals(r.state()) || "WAITING_HIDDEN".equals(r.state()) || "BUILDING".equals(r.state()))
+                .count();
+        if (activeCount >= config.maxConcurrentProjects()) {
+            return;
+        }
+        int nextStage = rec.stageIndex() + 1;
+        long nextUtc = now.getEpochSecond() + nextStageDelaySeconds(nextStage, config);
+        persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                rec.projectId(), rec.settlementId(), rec.structureType(),
+                rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                rec.stageIndex(), nextStage, "WAITING_DELAY", nextUtc, 0, 0, null
+        ));
+    }
+
+    /**
+     * Миттєво ставить початковий стан {@code 00_ruin} (викликається під час генерації форпосту поза зором гравців).
+     */
+    public void placeImmediate(World world, String projectId, String structureType,
+                               int originX, int originY, int originZ, int rotation, int stageIndex, Instant now) {
+        try {
+            NbtStructureLoader.StructureData data = loadStructure(structureType, stageIndex);
+            List<NbtStructureLoader.PlacedBlock> ordered = data.orderedForPlacement();
+            for (NbtStructureLoader.PlacedBlock pb : ordered) {
+                int[] rot = NbtStructureLoader.rotatePos(pb.x(), pb.z(), data.sizeX(), data.sizeZ(), rotation);
+                Block block = world.getBlockAt(originX + rot[0], originY + pb.y(), originZ + rot[1]);
+                block.setBlockData(Bukkit.createBlockData(pb.blockState()), false);
+            }
+            saveSnapshot(world, projectId, originX, originY, originZ, data.sizeX(), data.sizeY(), data.sizeZ(), now);
+        } catch (Exception e) {
+            logger.log(Level.SEVERE, "[ConstructionQueue] Помилка початкової вставки " + structureType, e);
+        }
+    }
+
+    public void snapshotPlot(World world, String projectId, String structureType,
+                             int originX, int originY, int originZ, Instant now) {
+        try {
+            NbtStructureLoader.StructureData data = loadStructure(structureType, 0);
+            saveSnapshot(world, projectId, originX, originY, originZ, data.sizeX(), data.sizeY(), data.sizeZ(), now);
+        } catch (Exception e) {
+            logger.log(Level.WARNING, "[ConstructionQueue] Не вдалося зберегти baseline резервної ділянки " + projectId, e);
+        }
+    }
+
+    /**
+     * Періодичний тік перевірки черги будівництва.
+     */
+    public void tick(World world, String settlementId, Instant now) {
+        if (world == null) return;
+        List<PersistenceManager.ConstructionRecord> all = persistence.loadAllConstructions(settlementId);
+        long nowUtc = now.getEpochSecond();
+
+        for (PersistenceManager.ConstructionRecord rec : all) {
+            if ("BUILDING".equals(rec.state())) {
+                // Якщо батч уже виконується по 1-тіковому розкладу — не запускаємо дублікат
+                if (!activeBatches.containsKey(rec.projectId())) {
+                    processBatchStep(world, rec, now);
+                }
+                continue;
+            }
+            if ("WAITING_DELAY".equals(rec.state()) && rec.nextTransitionUtc() != null && nowUtc >= rec.nextTransitionUtc()) {
+                persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", nowUtc, null));
+                rec = copyWithState(rec, "WAITING_HIDDEN", nowUtc, null);
+            }
+            if ("WAITING_HIDDEN".equals(rec.state())) {
+                if (rec.nextTransitionUtc() != null && nowUtc < rec.nextTransitionUtc()) {
+                    continue;
+                }
+                tryStartBuild(world, rec, now);
+            }
+        }
+    }
+
+    /**
+     * Примусовий перехід на одну стадію (адмін-команда `/advadmin construction force-step`).
+     */
+    public boolean forceStep(World world, String settlementId, String projectId, Instant now) {
+        Optional<PersistenceManager.ConstructionRecord> opt = persistence.loadAllConstructions(settlementId)
+                .stream().filter(r -> r.projectId().equals(projectId)).findFirst();
+        if (opt.isEmpty()) return false;
+        PersistenceManager.ConstructionRecord rec = opt.get();
+        if (rec.stageIndex() >= STAGE_NAMES.length - 1) return false;
+        int nextStage = rec.stageIndex() + 1;
+        placeImmediate(world, rec.projectId(), rec.structureType(),
+                rec.originX(), rec.originY(), rec.originZ(), rec.rotation(), nextStage, now);
+        persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                rec.projectId(), rec.settlementId(), rec.structureType(),
+                rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                nextStage, nextStage, "IDLE", null, 0, 0, null
+        ));
+        return true;
+    }
+
+    public boolean resumePaused(String settlementId, String projectId, Instant now) {
+        Optional<PersistenceManager.ConstructionRecord> opt = persistence.loadAllConstructions(settlementId)
+                .stream().filter(r -> r.projectId().equals(projectId)).findFirst();
+        if (opt.isEmpty()) return false;
+        PersistenceManager.ConstructionRecord rec = opt.get();
+        if (!"PAUSED_CONFLICT".equals(rec.state()) && !"FAILED".equals(rec.state())) return false;
+        persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                rec.projectId(), rec.settlementId(), rec.structureType(),
+                rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                rec.stageIndex(), rec.targetStage(), "WAITING_HIDDEN", now.getEpochSecond(), 0, 0, null
+        ));
+        return true;
+    }
+
+    private void tryStartBuild(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
+        try {
+            NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
+            if (!visibilityGuard.canModifyPlot(world, rec.originX(), rec.originY(), rec.originZ(), data.sizeX(), data.sizeZ())) {
+                persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", now.getEpochSecond() + config.retryDelaySeconds(), null));
+                return;
+            }
+            if (config.preservePlayerBlocks() && hasPlayerConflict(world, rec, data)) {
+                persistence.saveConstruction(copyWithState(rec, "PAUSED_CONFLICT", null, "Виявлено змінені гравцем блоки або непорожній контейнер"));
+                logger.warning("[ConstructionQueue] Проєкт '" + rec.projectId() + "' призупинено — виявлено блоки гравця. Перевірте і запустіть /advadmin construction resume " + rec.projectId());
+                return;
+            }
+            List<NbtStructureLoader.PlacedBlock> ordered = data.orderedForPlacement();
+            ActiveBatch batch = new ActiveBatch(rec, ordered, rec.stepCursor(), data.sizeX(), data.sizeZ());
+            activeBatches.put(rec.projectId(), batch);
+            persistence.saveConstruction(copyWithState(rec, "BUILDING", now.getEpochSecond(), null));
+            processBatchStep(world, copyWithState(rec, "BUILDING", now.getEpochSecond(), null), now);
+        } catch (Exception e) {
+            int fails = rec.failedAttempts() + 1;
+            String nextState = fails >= config.maxFailedAttempts() ? "FAILED" : "WAITING_HIDDEN";
+            persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                    rec.projectId(), rec.settlementId(), rec.structureType(),
+                    rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                    rec.stageIndex(), rec.targetStage(), nextState,
+                    now.getEpochSecond() + config.retryDelaySeconds(), rec.stepCursor(), fails, e.getMessage()
+            ));
+            logger.log(Level.WARNING, "[ConstructionQueue] Помилка старту будівництва " + rec.projectId(), e);
+        }
+    }
+
+    private void processBatchStep(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
+        try {
+            ActiveBatch batch = activeBatches.get(rec.projectId());
+            if (batch == null) {
+                NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
+                batch = new ActiveBatch(rec, data.orderedForPlacement(), rec.stepCursor(), data.sizeX(), data.sizeZ());
+                activeBatches.put(rec.projectId(), batch);
+            }
+            int cursor = batch.cursor();
+            int end = Math.min(batch.orderedBlocks().size(), cursor + config.blocksPerTick());
+            for (int i = cursor; i < end; i++) {
+                NbtStructureLoader.PlacedBlock pb = batch.orderedBlocks().get(i);
+                int[] rot = NbtStructureLoader.rotatePos(pb.x(), pb.z(), batch.sizeX(), batch.sizeZ(), rec.rotation());
+                Block block = world.getBlockAt(rec.originX() + rot[0], rec.originY() + pb.y(), rec.originZ() + rot[1]);
+                BlockData bd = Bukkit.createBlockData(pb.blockState());
+                block.setBlockData(bd, false);
+            }
+            if (end >= batch.orderedBlocks().size()) {
+                activeBatches.remove(rec.projectId());
+                NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
+                saveSnapshot(world, rec.projectId(), rec.originX(), rec.originY(), rec.originZ(),
+                        data.sizeX(), data.sizeY(), data.sizeZ(), now);
+                persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                        rec.projectId(), rec.settlementId(), rec.structureType(),
+                        rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                        rec.targetStage(), rec.targetStage(), "IDLE", null, 0, 0, null
+                ));
+                logger.info("[ConstructionQueue] Завершено стадію " + STAGE_NAMES[rec.targetStage()] + " для " + rec.projectId());
+            } else {
+                PersistenceManager.ConstructionRecord nextRec = new PersistenceManager.ConstructionRecord(
+                        rec.projectId(), rec.settlementId(), rec.structureType(),
+                        rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                        rec.stageIndex(), rec.targetStage(), "BUILDING", now.getEpochSecond(), end, 0, null
+                );
+                activeBatches.put(rec.projectId(), new ActiveBatch(nextRec, batch.orderedBlocks(), end, batch.sizeX(), batch.sizeZ()));
+                persistence.saveConstruction(nextRec);
+                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    if (activeBatches.containsKey(nextRec.projectId())) {
+                        processBatchStep(world, nextRec, Instant.now());
+                    }
+                }, 1L);
+            }
+        } catch (Exception e) {
+            activeBatches.remove(rec.projectId());
+            int fails = rec.failedAttempts() + 1;
+            String nextState = fails >= config.maxFailedAttempts() ? "FAILED" : "WAITING_HIDDEN";
+            persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                    rec.projectId(), rec.settlementId(), rec.structureType(),
+                    rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
+                    rec.stageIndex(), rec.targetStage(), nextState,
+                    now.getEpochSecond() + config.retryDelaySeconds(), rec.stepCursor(), fails, e.getMessage()
+            ));
+            logger.log(Level.WARNING, "[ConstructionQueue] Збій при розміщенні блоків " + rec.projectId(), e);
+        }
+    }
+
+    private boolean hasPlayerConflict(World world, PersistenceManager.ConstructionRecord rec, NbtStructureLoader.StructureData data) {
+        Optional<String> snapOpt = persistence.loadPlotSnapshot(rec.projectId());
+        if (snapOpt.isEmpty()) return false;
+        Map<String, String> baseline = JsonMini.readStringMap(snapOpt.get());
+        for (int x = 0; x < data.sizeX(); x++) {
+            for (int y = 0; y < data.sizeY(); y++) {
+                for (int z = 0; z < data.sizeZ(); z++) {
+                    Block b = world.getBlockAt(rec.originX() + x, rec.originY() + y, rec.originZ() + z);
+                    BlockState st = b.getState();
+                    if (st instanceof Container cont && !cont.getInventory().isEmpty()) {
+                        return true;
+                    }
+                    String key = x + "," + y + "," + z;
+                    String expected = baseline.get(key);
+                    Material mat = b.getType();
+                    String actual = mat.getKey().toString();
+                    if (expected != null && !expected.equals(actual)) {
+                        if (mat != Material.AIR && !NATURAL_IGNORED_BLOCKS.contains(mat)) {
+                            return true;
+                        }
+                    } else if (expected == null && !mat.isAir() && !NATURAL_IGNORED_BLOCKS.contains(mat)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void saveSnapshot(World world, String projectId, int ox, int oy, int oz, int sx, int sy, int sz, Instant now) {
+        Map<String, String> snap = new LinkedHashMap<>();
+        for (int x = 0; x < sx; x++) {
+            for (int y = 0; y < sy; y++) {
+                for (int z = 0; z < sz; z++) {
+                    Block b = world.getBlockAt(ox + x, oy + y, oz + z);
+                    if (!b.getType().isAir()) {
+                        snap.put(x + "," + y + "," + z, b.getType().getKey().toString());
+                    }
+                }
+            }
+        }
+        persistence.savePlotSnapshot(projectId, JsonMini.toJson(snap), now.getEpochSecond());
+    }
+
+    private static PersistenceManager.ConstructionRecord copyWithState(
+            PersistenceManager.ConstructionRecord r, String state, Long nextUtc, String err) {
+        return new PersistenceManager.ConstructionRecord(
+                r.projectId(), r.settlementId(), r.structureType(),
+                r.originX(), r.originY(), r.originZ(), r.rotation(),
+                r.stageIndex(), r.targetStage(), state, nextUtc, r.stepCursor(), r.failedAttempts(), err
+        );
+    }
+
+    public static int stageCount() {
+        return STAGE_NAMES.length;
+    }
+}

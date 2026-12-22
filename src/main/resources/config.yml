@@ -1,0 +1,15 @@
+# Глобальна конфігурація плагіна YMCAdventure
+language: uk
+map_url: "https://ymc.dynmap.me"
+
+enabled_modules:
+  - first_settlement
+
+integrations:
+  bluemap_markers: true
+  coreprotect_check: true
+
+database:
+  file: ymc_adventure.db
+  # Асинхронний інтервал перевірки авто-таймера (секунди)
+  scheduler_interval_seconds: 20

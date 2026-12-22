@@ -1,0 +1,412 @@
+# ==============================================================================
+#  17 контрактів (Restoration ~50%, Supply ~30%, Adventure ~20%)
+#  + 3 сюжетні мініквести (echoes_of_outpost, forgotten_history, missing_supplies)
+#  Категорія визначає внесок у ресурсне сховище та прихований прогрес стадій.
+# ==============================================================================
+
+contracts:
+  # --- Етап II: The First Hearth ---
+  - id: timber_for_shelter
+    title: "Timber for Shelter"
+    title_uk: "Деревина для прихистку"
+    category: RESTORATION
+    phase: first_hearth
+    npc: quartermaster
+    type: SUPPLY
+    description: "Першим переселенцям потрібні колоди, щоб укріпити табір і склад."
+    requirements:
+      - material_tag: minecraft:logs
+        amount: 64
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { timber: 64 }
+      progress: { first_hearth: 4 }
+    repeatable: true
+    cooldown_hours: 12
+
+  - id: the_cold_nights
+    title: "The Cold Nights"
+    title_uk: "Холодні ночі"
+    category: SUPPLY
+    phase: first_hearth
+    npc: quartermaster
+    type: SUPPLY
+    description: "Вугілля та вовна врятують табір під час зимових ночей."
+    requirements:
+      - material: minecraft:coal
+        amount: 32
+      - material_tag: minecraft:wool
+        amount: 16
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { coal: 32, wool: 16 }
+      progress: { first_hearth: 5 }
+    repeatable: true
+    cooldown_hours: 16
+
+  - id: bread_for_settlers
+    title: "Bread for the Settlers"
+    title_uk: "Хліб для переселенців"
+    category: SUPPLY
+    phase: first_hearth
+    npc: quartermaster
+    type: SUPPLY
+    description: "Запас хліба дозволить прибульцям працювати без перерв."
+    requirements:
+      - material: minecraft:bread
+        amount: 32
+    reward:
+      - material: minecraft:emerald
+        amount: 3
+    settlement_effect:
+      storage: { food: 32 }
+      progress: { first_hearth: 4 }
+    repeatable: true
+    cooldown_hours: 12
+
+  - id: campfire_provisions
+    title: "Campfire Provisions"
+    title_uk: "Припаси для вогнища"
+    category: SUPPLY
+    phase: first_hearth
+    npc: pioneer
+    type: SUPPLY
+    description: "Принесіть смажене м'ясо або рибу для вечірньої ватри."
+    requirements:
+      - material: minecraft:cooked_beef
+        amount: 16
+    reward:
+      - material: minecraft:emerald
+        amount: 3
+    settlement_effect:
+      storage: { food: 24 }
+      progress: { first_hearth: 3 }
+    repeatable: true
+    cooldown_hours: 12
+
+  # --- Етап III: Reclamation ---
+  - id: a_strong_foundation
+    title: "A Strong Foundation"
+    title_uk: "Міцний фундамент"
+    category: RESTORATION
+    phase: reclamation
+    npc: carpenter
+    type: SUPPLY
+    description: "Тесля потребує каменю, щоб звести стіни житлових будинків і криницю."
+    requirements:
+      - material: minecraft:cobblestone
+        amount: 128
+    reward:
+      - material: minecraft:emerald
+        amount: 5
+    settlement_effect:
+      storage: { stone: 128 }
+      progress: { reclamation: 6 }
+    repeatable: true
+    cooldown_hours: 16
+
+  - id: tools_of_the_trade
+    title: "Tools of the Trade"
+    title_uk: "Знаряддя праці"
+    category: RESTORATION
+    phase: reclamation
+    npc: carpenter
+    type: SUPPLY
+    description: "Для відновлення будинків потрібні залізні кирка, сокира та лопата."
+    requirements:
+      - material: minecraft:iron_pickaxe
+        amount: 1
+      - material: minecraft:iron_axe
+        amount: 1
+      - material: minecraft:iron_shovel
+        amount: 1
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { iron: 12 }
+      progress: { reclamation: 5 }
+    repeatable: true
+    cooldown_hours: 24
+
+  - id: planks_for_roofs
+    title: "Beams & Roofs"
+    title_uk: "Балки та дахи"
+    category: RESTORATION
+    phase: reclamation
+    npc: carpenter
+    type: SUPPLY
+    description: "Зручні дошки прискорять перекриття двох покинутих будинків."
+    requirements:
+      - material_tag: minecraft:planks
+        amount: 128
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { timber: 48 }
+      progress: { reclamation: 5 }
+    repeatable: true
+    cooldown_hours: 12
+
+  - id: eyes_in_the_dark
+    title: "Eyes in the Dark"
+    title_uk: "Очі у темряві"
+    category: ADVENTURE
+    phase: reclamation
+    npc: pioneer
+    type: HUNT
+    description: "Знищте 15 ворожих мобів неподалік поселення, щоб теслярі могли працювати безпечно."
+    requirements:
+      - hunt_hostiles: 15
+    reward:
+      - material: minecraft:emerald
+        amount: 3
+    settlement_effect:
+      storage: {}
+      progress: { reclamation: 6 }
+    repeatable: true
+    cooldown_hours: 24
+
+  - id: lantern_watch
+    title: "Light the Roads"
+    title_uk: "Світло вздовж доріг"
+    category: RESTORATION
+    phase: reclamation
+    npc: carpenter
+    type: SUPPLY
+    description: "Ліхтарі вздовж стежок відженуть нічну небезпеку від сторожової вежі."
+    requirements:
+      - material: minecraft:lantern
+        amount: 12
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { iron: 8 }
+      progress: { reclamation: 4 }
+    repeatable: true
+    cooldown_hours: 24
+
+  # --- Етап IV: A Place to Call Home ---
+  - id: the_new_harvest
+    title: "The New Harvest"
+    title_uk: "Новий урожай"
+    category: SUPPLY
+    phase: place_to_call_home
+    npc: farmer
+    type: SUPPLY
+    description: "Пшениця та морква наповнять нову комору ферми."
+    requirements:
+      - material: minecraft:wheat
+        amount: 64
+      - material: minecraft:carrot
+        amount: 32
+    reward:
+      - material: minecraft:emerald
+        amount: 5
+    settlement_effect:
+      storage: { food: 96 }
+      progress: { place_to_call_home: 6 }
+    repeatable: true
+    cooldown_hours: 16
+
+  - id: from_ore_to_iron
+    title: "From Ore to Iron"
+    title_uk: "Від руди до криці"
+    category: RESTORATION
+    phase: place_to_call_home
+    npc: blacksmith
+    type: SUPPLY
+    description: "Коваль потребує добрячого запасу заліза для кузні та майбутньої ратуші."
+    requirements:
+      - material: minecraft:iron_ingot
+        amount: 32
+    reward:
+      - material: minecraft:emerald
+        amount: 6
+    settlement_effect:
+      storage: { iron: 32 }
+      progress: { place_to_call_home: 7 }
+    repeatable: true
+    cooldown_hours: 24
+
+  - id: forge_bricks
+    title: "Stone for the Forge"
+    title_uk: "Камінь для горна"
+    category: RESTORATION
+    phase: place_to_call_home
+    npc: blacksmith
+    type: SUPPLY
+    description: "Кам'яна цегла витримає жар нової ковальської печі."
+    requirements:
+      - material: minecraft:stone_bricks
+        amount: 96
+    reward:
+      - material: minecraft:emerald
+        amount: 5
+    settlement_effect:
+      storage: { stone: 96 }
+      progress: { place_to_call_home: 5 }
+    repeatable: true
+    cooldown_hours: 18
+
+  - id: seeds_and_soil
+    title: "Seeds for Spring"
+    title_uk: "Насіння для весни"
+    category: SUPPLY
+    phase: place_to_call_home
+    npc: farmer
+    type: SUPPLY
+    description: "Підготовка запасів насіння для майбутньої весни."
+    requirements:
+      - material: minecraft:wheat_seeds
+        amount: 64
+      - material: minecraft:potato
+        amount: 32
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { food: 48 }
+      progress: { place_to_call_home: 4 }
+    repeatable: true
+    cooldown_hours: 20
+
+  # --- Етап V: The Foundation ---
+  - id: hall_masonry
+    title: "Masonry of the Hall"
+    title_uk: "Мурування ратуші"
+    category: RESTORATION
+    phase: foundation
+    npc: steward
+    type: SUPPLY
+    description: "Завершальні матеріали для громадського центру поселення."
+    requirements:
+      - material: minecraft:stone_bricks
+        amount: 64
+      - material_tag: minecraft:logs
+        amount: 32
+    reward:
+      - material: minecraft:emerald
+        amount: 6
+    settlement_effect:
+      storage: { stone: 64, timber: 32 }
+      progress: { foundation: 5 }
+    repeatable: true
+    cooldown_hours: 18
+
+  - id: chronicle_paper
+    title: "Ink & Parchment"
+    title_uk: "Чорнило й пергамент"
+    category: ADVENTURE
+    phase: foundation
+    npc: steward
+    type: SUPPLY
+    description: "Папір і шкіра потрібні для запису хроніки засновників."
+    requirements:
+      - material: minecraft:paper
+        amount: 32
+      - material: minecraft:leather
+        amount: 16
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: {}
+      progress: { foundation: 5 }
+    repeatable: true
+    cooldown_hours: 24
+
+  # --- Постійні регулярні замовлення (Epilogue / Persistent) ---
+  - id: weekly_timber_order
+    title: "Charter Timber"
+    title_uk: "Регулярне постачання деревини"
+    category: RESTORATION
+    phase: epilogue
+    npc: steward
+    type: SUPPLY
+    description: "Постійне замовлення для підтримки та розвитку поселення."
+    requirements:
+      - material_tag: minecraft:logs
+        amount: 64
+    reward:
+      - material: minecraft:emerald
+        amount: 4
+    settlement_effect:
+      storage: { timber: 64 }
+      progress: {}
+    repeatable: true
+    cooldown_hours: 24
+
+  - id: weekly_iron_order
+    title: "Charter Iron"
+    title_uk: "Регулярне постачання заліза"
+    category: RESTORATION
+    phase: epilogue
+    npc: blacksmith
+    type: SUPPLY
+    description: "Постійне замовлення коваля на залізні зливки."
+    requirements:
+      - material: minecraft:iron_ingot
+        amount: 24
+    reward:
+      - material: minecraft:emerald
+        amount: 5
+    settlement_effect:
+      storage: { iron: 24 }
+      progress: {}
+    repeatable: true
+    cooldown_hours: 24
+
+# --- 3 сюжетні мініквести ---
+story_quests:
+  - id: echoes_of_outpost
+    title: "Echoes of the Outpost"
+    title_uk: "Відлуння форпосту"
+    category: ADVENTURE
+    phase: remnants_of_the_past
+    npc: pioneer
+    type: DISCOVERY
+    goal: 1
+    description: "Отримайте старий лист та відшукайте покинутий форпост у диких землях."
+    reward_text: "Відкриття поселення та поява Першопрохідця"
+    progress_grant: { remnants_of_the_past: 15 }
+
+  - id: the_missing_supplies
+    title: "The Missing Supplies"
+    title_uk: "Зниклі припаси"
+    category: ADVENTURE
+    phase: first_hearth
+    npc: quartermaster
+    type: ITEM_TURNIN
+    goal: 1
+    description: "Відшукайте скриню зі старими припасами у підвалі або на руїнах складу і здайте знайдену накладну Інтенданту."
+    requirements:
+      - material: minecraft:chest
+        amount: 1
+      - material: minecraft:lantern
+        amount: 2
+    reward:
+      - material: minecraft:map
+        amount: 1
+      - material: minecraft:emerald
+        amount: 3
+    reward_text: "Пам'ятний трофей і карта околиць"
+    progress_grant: { first_hearth: 5 }
+
+  - id: a_forgotten_history
+    title: "A Forgotten History"
+    title_uk: "Забута історія"
+    category: ADVENTURE
+    phase: reclamation
+    npc: pioneer
+    type: FRAGMENTS
+    goal: 3
+    description: "Зберіть 3 фрагменти старого щоденника мешканців (схованки біля криниці, вежі та складу)."
+    reward_text: "Пам'ятна книга «Хроніка минулого»"
+    progress_grant: { reclamation: 5 }

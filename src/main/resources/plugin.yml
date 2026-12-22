@@ -1,8 +1,30 @@
 name: YMCAdventure
+version: '${version}'
 main: me.yamtom.YMCAdventure
-version: '0.1.0'
-api-version: '1.21.4'
+api-version: '26.3'
+authors: [yamtom, YMC]
+description: YMC Adventure — єдиний плагін сервера з модульним рушієм сезонних подій (пролог The First Settlement)
+softdepend: [BlueMap, CoreProtect, ChunkyBorder, floodgate]
+
 commands:
   ymcadventure:
-    description: Версія плагіна та карта світу
+    description: Версія плагіна, карта світу та статус поточної події
     usage: /ymcadventure
+    aliases: [ymc]
+  settlement:
+    description: Інформація про перше поселення, нагороди, журнал та голосування за назву
+    usage: /settlement [journal|rewards|vote <назва>]
+    aliases: [fs, firstsettlement]
+  advadmin:
+    description: Адміністрування рушія подій YMCAdventure та сабмоду The First Settlement
+    usage: /advadmin <status|verify-structures|settlement|construction|event|reload>
+    aliases: [ymcadmin]
+    permission: ymcadventure.admin
+
+permissions:
+  ymcadventure.use:
+    description: Доступ до базових команд YMCAdventure та поселення
+    default: true
+  ymcadventure.admin:
+    description: Повний доступ до адмін-команд YMCAdventure
+    default: op

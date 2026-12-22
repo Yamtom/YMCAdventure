@@ -1,13 +1,64 @@
 # YMCAdventure
 
-Команда `/ymcadventure` показує версію плагіна та посилання на карту. Доступна всім.
+Єдиний плагін сервера Minecraft **YMC Adventure** (`Paper 26.3`, `Java 25`, 100% сумісність із Bedrock через Geyser/Floodgate, без клієнтських залежностей).
 
-## Збірка й установлення
+Поєднує інформаційну команду **`/ymcadventure`** та модульний рушій сезонних світових подій із першим сабмодом **`The First Settlement`** (*Перше поселення*, `25.12.2026 — 03.02.2027`, `Europe/Kyiv`).
 
-- Запустіть `deploy.bat`, щоб зібрати плагін, скопіювати JAR у локальне дзеркало та через SFTP відправити лише `plugins/YMCAdventure.jar`. Скрипт порівнює вміст віддаленого файлу з локальним.
-- Для збірки з копіюванням лише до дзеркала запустіть `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`. Якщо працює watch.bat, він може автоматично відправити зміни.
-- Після встановлення перезапустіть сервер і перевірте `/ymcadventure`.
+## Команди
 
-Потрібен JDK 25 у .tools/jdk25.0.5_1, JAVA_HOME або PATH. Збірка використовує Spigot API 1.21.4 лише для компіляції, цільова версія байткоду Java 21. Сервер працює на Paper з Java 25.
+| Команда | Доступ | Опис |
+| --- | --- | --- |
+| `/ymcadventure` (`/ymc`) | Усі гравці | Версія плагіна, посилання на карту (`https://ymc.dynmap.me`) та короткий статус події |
+| `/settlement` (`/fs`, `/firstsettlement`) | Усі гравці | Поточна віха поселення й орієнтир (після відкриття) |
+| `/settlement journal` | Усі гравці | Особистий журнал: виконані контракти, фрагменти щоденника, прогрес полювання |
+| `/settlement rewards` | Усі гравці | Отримання пам'ятних нагород Засновників (*Founder's Chronicle*, *Banner*, *Pioneer's Compass*) |
+| `/settlement vote <назва>` | Усі гравці | Голосування за назву поселення (3–24 символи) |
+| `/advadmin` (`/ymcadmin`) | `ymcadventure.admin` | `status`, `verify-structures`, `settlement locate\|setcenter`, `construction list\|force-step\|resume`, `event start\|pause\|reset-timer`, `reload` |
 
-Параметр `-Mirror` задає каталог дзеркала (типово `M:\minecraft-server-a00fe9d0`). Для відправлення потрібні його .venv, tools/sync.py та налаштований SFTP. У разі конфлікту перевірте версії файлів перед повторним запуском.
+## Структура проєкту
+
+```text
+YMCAdventure/
+├── build.gradle.kts                 # Gradle 9.9.4 + Paper 26.3 API + JUnit 5
+├── settings.gradle.kts
+├── build.ps1                        # Збірка, тести, копіювання у дзеркало та SFTP-деплой
+├── deploy.bat                       # Запуск build.ps1 -Deploy
+├── scripts/generate_structures.py   # Генератор 32 NBT-структур (DataVersion 5023)
+├── src/main/java/me/yamtom/
+│   ├── YMCAdventure.java            # Головний клас плагіна (SQLite WAL: ymc_adventure.db)
+│   └── ymcadventure/
+│       ├── core/                    # Життєвий цикл, авто-таймер, фази, масштабування, SQLite
+│       ├── settlements/             # NBT-парсер, VisibilityGuard, черга будівництва, локатор
+│       ├── contracts/               # 17 контрактів + 3 сюжетні квести, GUI, нагороди
+│       ├── npcs/                    # 6 ванільних Villager NPC + дієгетичні діалоги
+│       ├── hooks/                   # Reflection-хуки BlueMap та CoreProtect
+│       ├── events/                  # FirstSettlementModule
+│       └── commands/                # YmcAdventureCommand, SettlementCommand, AdvAdminCommand
+├── src/main/resources/
+│   ├── plugin.yml
+│   ├── config.yml
+│   └── events/first_settlement/     # event.yml, phases.yml, contracts.yml, dialogues.yml, 32 .nbt
+└── src/test/java/me/yamtom/ymcadventure/  # 15 JUnit 5 тестів
+```
+
+## Збірка й розгортання
+
+- **Повна збірка + тести + копіювання у дзеркало** (`M:\minecraft-server-a00fe9d0\server\plugins\YMCAdventure.jar`):
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+  ```
+- **Збірка + деплой по SFTP із побайтовою перевіркою** (перед деплоєм обов'язково зупиніть сервер!):
+  ```bat
+  deploy.bat
+  ```
+  або `.\build.ps1 -Deploy` (додатково підтримується `-SkipTests` і `-Mirror <шлях>`).
+
+Скрипт автоматично знаходить `JDK 25` (`.tools\jdk25.0.5_1`, `$Mirror\.tools\jdk-25`, `JAVA_HOME` або `PATH`) і `Gradle 9.9.4` (`.tools\gradle-9.9.4`, `$Mirror\.tools\gradle-9.9.4` або `PATH`). Для відправлення по SFTP використовуються `.venv`, `tools\sync.py` і ключі дзеркала.
+
+## Конфігурація на сервері
+
+Після першого запуску конфіги експортуються у `plugins/YMCAdventure/`:
+- `config.yml` (`database.file: ymc_adventure.db`, `map_url`, `scheduler_interval_seconds: 20`)
+- `events/first_settlement/{event,phases,contracts,dialogues}.yml`
+
+Для застосування змін без перезапуску сервера виконайте `/advadmin reload`. База даних `ymc_adventure.db` (`-wal`, `-shm`) виключена з синхронізації через `sync-config.json`.

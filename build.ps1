@@ -1,44 +1,100 @@
-param([switch]$Deploy, [string]$Mirror = 'M:\minecraft-server-a00fe9d0')
+﻿param(
+    [switch]$Deploy,
+    [switch]$SkipTests,
+    [string]$Mirror = 'M:\minecraft-server-a00fe9d0'
+)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-New-Item -ItemType Directory -Force .tools,build | Out-Null
-$bin = '.tools\jdk25.0.5_1\bin'
-if (!(Test-Path "$bin\javac.exe")) {
-    if ($env:JAVA_HOME) { $bin = "$env:JAVA_HOME\bin" }
-    else { $bin = Split-Path (Get-Command javac.exe).Source }
+
+# Пошук JDK 25
+$jdkCandidates = @(
+    (Join-Path $PSScriptRoot '.tools\jdk25.0.5_1'),
+    (Join-Path $Mirror '.tools\jdk-25')
+)
+$jdkHome = $null
+foreach ($cand in $jdkCandidates) {
+    if (Test-Path (Join-Path $cand 'bin\javac.exe')) {
+        $jdkHome = $cand
+        break
+    }
 }
-if (!(Test-Path .tools/api.jar)) {
-    Invoke-WebRequest -UseBasicParsing 'https://hub.spigotmc.org/nexus/content/repositories/snapshots/org/spigotmc/spigot-api/1.21.4-R0.1-SNAPSHOT/spigot-api-1.21.4-R0.1-20250325.160956-56-shaded.jar' -OutFile .tools/api.jar
+if (-not $jdkHome -and $env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\javac.exe'))) {
+    $jdkHome = $env:JAVA_HOME
 }
-if ((Get-FileHash .tools/api.jar).Hash -ne '482755DE06BAFE125373ACBC62DF671CB7D980FBC4EF0DCDDCC4F2436DCC082E') { throw 'Invalid API checksum' }
-$classes = New-Item -ItemType Directory "build\$([guid]::NewGuid())"
-try {
-    $sources = (Get-ChildItem src/main/java -Recurse -Filter *.java).FullName
-    & "$bin\javac.exe" --release 21 -encoding UTF-8 -proc:none -cp .tools/api.jar -d $classes.FullName $sources
-    if ($LASTEXITCODE) { throw 'Compilation failed' }
-    & "$bin\jar.exe" --create --date=2025-01-01T00:00:00Z --file build/YMCAdventure.jar -C $classes.FullName . -C src/main/resources .
-    if ($LASTEXITCODE) { throw 'Packaging failed' }
-} finally {
-    Remove-Item -LiteralPath $classes.FullName -Recurse -Force
+if (-not $jdkHome) {
+    $javacCmd = Get-Command javac.exe -ErrorAction SilentlyContinue
+    if ($javacCmd) {
+        $jdkHome = Split-Path (Split-Path $javacCmd.Source -Parent) -Parent
+    }
 }
+if (-not $jdkHome) {
+    throw 'JDK 25 не знайдено (.tools\jdk25.0.5_1, $Mirror\.tools\jdk-25, JAVA_HOME або PATH).'
+}
+$env:JAVA_HOME = $jdkHome
+$env:Path = "$jdkHome\bin;$env:Path"
+
+# Пошук Gradle
+$gradleCandidates = @(
+    (Join-Path $PSScriptRoot '.tools\gradle-9.9.4\bin\gradle.bat'),
+    (Join-Path $Mirror '.tools\gradle-9.9.4\bin\gradle.bat')
+)
+$gradleExe = $null
+foreach ($cand in $gradleCandidates) {
+    if (Test-Path $cand) {
+        $gradleExe = $cand
+        break
+    }
+}
+if (-not $gradleExe) {
+    $gCmd = Get-Command gradle -ErrorAction SilentlyContinue
+    if ($gCmd) { $gradleExe = $gCmd.Source }
+}
+if (-not $gradleExe) {
+    throw 'Gradle не знайдено (.tools\gradle-9.9.4\bin\gradle.bat або PATH).'
+}
+
+$tasks = if ($SkipTests) { @('clean', 'jar', '--no-daemon') } else { @('clean', 'test', 'jar', '--no-daemon') }
+Write-Host "JDK: $jdkHome"
+Write-Host "Gradle: $gradleExe $($tasks -join ' ')"
+& $gradleExe @tasks
+if ($LASTEXITCODE) { throw "Gradle build failed (exit $LASTEXITCODE)" }
+
+$builtJar = Join-Path $PSScriptRoot 'build\libs\YMCAdventure.jar'
+if (-not (Test-Path $builtJar)) { throw "Не знайдено зібраний JAR: $builtJar" }
+
+$localJar = Join-Path $PSScriptRoot 'build\YMCAdventure.jar'
+Copy-Item -LiteralPath $builtJar -Destination $localJar -Force
+
 $target = Join-Path $Mirror 'server\plugins\YMCAdventure.jar'
-Copy-Item build/YMCAdventure.jar $target
-if ((Get-FileHash $target).Hash -ne (Get-FileHash build/YMCAdventure.jar).Hash) { throw 'Copy failed' }
-Write-Host "Installed $target"
+Copy-Item -LiteralPath $localJar -Destination $target -Force
+$srcHash = (Get-FileHash -LiteralPath $localJar).Hash
+$dstHash = (Get-FileHash -LiteralPath $target).Hash
+if ($srcHash -ne $dstHash) { throw 'SHA-256 copy verification failed' }
+Write-Host "Installed $target (SHA-256: $dstHash)"
+
 if ($Deploy) {
     $env:PYTHONUTF8 = '1'
     $python = Join-Path $Mirror '.venv\Scripts\python.exe'
     & $python "$Mirror\tools\sync.py" push plugins/YMCAdventure.jar
     if ($LASTEXITCODE) { throw 'Upload failed' }
-    Push-Location "$Mirror\tools"
-    try {
-        & $python -c 'import sync,sys,pathlib
+
+    $verifyScript = Join-Path $env:TEMP 'verify_ymcadventure_jar.py'
+    $pyCode = @'
+import sys, pathlib
+sys.path.insert(0, sys.argv[1])
+import sync
 with sync.SFTPSession(sync.load_config()) as client:
-    with client.open(sys.argv[1], mode=''rb'') as remote:
-        sys.exit(int(remote.read() != pathlib.Path(sys.argv[2]).read_bytes()))' plugins/YMCAdventure.jar $target
-    } finally { Pop-Location }
-    if ($LASTEXITCODE) { throw 'Remote verification failed' }
+    with client.open(sys.argv[2], mode='rb') as remote:
+        remote_bytes = remote.read()
+local_bytes = pathlib.Path(sys.argv[3]).read_bytes()
+sys.exit(0 if remote_bytes == local_bytes else 1)
+'@
+    Set-Content -LiteralPath $verifyScript -Value $pyCode -Encoding UTF8
+    try {
+        & $python $verifyScript "$Mirror\tools" 'plugins/YMCAdventure.jar' $target
+        if ($LASTEXITCODE) { throw 'Remote JAR byte verification failed' }
+    } finally {
+        Remove-Item -LiteralPath $verifyScript -Force -ErrorAction SilentlyContinue
+    }
     Write-Host 'Remote JAR verified'
 }
-
-
