@@ -91,6 +91,9 @@ public final class EventManager {
                     && (previous == EventLifecycleState.SCHEDULED || previous == EventLifecycleState.PAUSED)) {
                 module.onActivate(now);
             } else if (target == EventLifecycleState.EPILOGUE) {
+                if (previous == EventLifecycleState.SCHEDULED) {
+                    module.onActivate(now);
+                }
                 module.onEpilogueEnter(now);
                 epilogueFired = true;
                 target = EventLifecycleState.PERSISTENT;

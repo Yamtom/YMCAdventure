@@ -1,5 +1,6 @@
 package me.yamtom.ymcadventure.contracts;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +62,23 @@ public final class RewardManager {
     }
 
     public boolean isEligibleForFounderRewards(UUID playerUuid) {
-        return persistence.countPlayerCompletions(playerUuid) >= config.participationThreshold();
+        return founderSnapshot().eligible().contains(playerUuid.toString());
+    }
+
+    public void freezeFounders(Instant epilogueAt) {
+        freezeFoundersAt(epilogueAt.getEpochSecond());
+    }
+
+    private PersistenceManager.FounderSnapshot freezeFoundersAt(long epilogueUtc) {
+        return persistence.freezeFounders(config.id(), Math.min(epilogueUtc, config.endInstant().getEpochSecond()),
+                config.participationThreshold());
+    }
+
+    private PersistenceManager.FounderSnapshot founderSnapshot() {
+        return persistence.loadEventState(config.id())
+                .filter(PersistenceManager.EventStateRecord::epilogueFired)
+                .map(state -> freezeFoundersAt(state.phaseStartedUtc()))
+                .orElseGet(() -> new PersistenceManager.FounderSnapshot(Set.of(), Map.of()));
     }
 
     public List<String> claimFounderRewards(Player player, World world) {
@@ -124,7 +141,7 @@ public final class RewardManager {
     public ItemStack createFoundersChronicle(boolean fullyRestored) {
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(settlementId).orElse(null);
         String name = (set != null && set.name() != null && !set.name().isBlank()) ? set.name() : "Перше Поселення";
-        Map<String, Integer> contributors = persistence.getContributors(1);
+        Map<String, Integer> contributors = founderSnapshot().contributors();
 
         ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
         BookMeta meta = (BookMeta) book.getItemMeta();
@@ -133,13 +150,13 @@ public final class RewardManager {
 
         String statusLine = fullyRestored
                 ? "Стан: повністю відбудовано."
-                : "Стан: засновано, розбудова триває силами громади.";
+                : "Стан: відбудову продовжує громада.";
         List<Component> pages = new ArrayList<>();
         pages.add(Component.text("ХРОНІКА ЗАСНОВНИКІВ\n\nПоселення: " + name + "\n\nПеріод відновлення:\n25.12.2026 – 03.02.2027\n\n" + statusLine));
 
         StringBuilder sb = new StringBuilder("Учасники відновлення:\n\n");
         for (Map.Entry<String, Integer> e : contributors.entrySet()) {
-            sb.append("• ").append(e.getKey()).append(" — ").append(e.getValue()).append(" контр.\n");
+            sb.append("• ").append(e.getKey()).append(" — ").append(e.getValue()).append(" різн. внесків\n");
         }
         pages.add(Component.text(sb.toString()));
         meta.pages(pages);

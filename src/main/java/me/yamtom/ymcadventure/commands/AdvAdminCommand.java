@@ -122,6 +122,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
         }
         if ("fix-foundations".equalsIgnoreCase(args[1])) {
             List<String> lines = module.locator().fixFoundations(world, SettlementState.DEFAULT_SETTLEMENT_ID, Instant.now());
+            module.refreshRuntimeCache();
             sender.sendMessage("§6=== Фундаменти форпосту (" + lines.size() + ") ===");
             for (String line : lines) {
                 sender.sendMessage("§7• §f" + line);
@@ -158,6 +159,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                             int y = SettlementLocator.groundY(world, x, z);
                             if (force) {
                                 module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
+                                module.refreshRuntimeCache();
                                 sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
                                 return;
                             }
@@ -169,6 +171,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                                     return;
                                 }
                                 module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
+                                module.refreshRuntimeCache();
                                 sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
                             });
                         }));
@@ -193,9 +196,11 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
         }
         if ("force-step".equalsIgnoreCase(args[1]) && args.length >= 3) {
             boolean ok = module.constructionQueue().forceStep(module.getEventWorld(), sid, args[2], Instant.now());
+            module.refreshRuntimeCache();
             sender.sendMessage(ok ? "§aПримусово виконано крок будівництва для " + args[2] : "§cНе вдалося просунути " + args[2]);
         } else if ("resume".equalsIgnoreCase(args[1]) && args.length >= 3) {
             boolean ok = module.constructionQueue().resumePaused(sid, args[2], Instant.now());
+            module.refreshRuntimeCache();
             sender.sendMessage(ok ? "§aВідновлено будівництво для " + args[2] : "§cПроєкт не в стані PAUSED_CONFLICT/FAILED.");
         } else {
             sender.sendMessage("§e/advadmin construction <list|force-step <id>|resume <id>>");
@@ -210,14 +215,17 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
         switch (args[1].toLowerCase()) {
             case "start" -> {
                 eventManager.setOverrideMode(module.id(), "FORCE_ACTIVE");
+                module.refreshRuntimeCache();
                 sender.sendMessage("§aПодію переведено у режим FORCE_ACTIVE.");
             }
             case "pause" -> {
                 eventManager.setOverrideMode(module.id(), "PAUSED");
+                module.refreshRuntimeCache();
                 sender.sendMessage("§eПодію призупинено (PAUSED).");
             }
             case "reset-timer" -> {
                 eventManager.setOverrideMode(module.id(), "AUTO");
+                module.refreshRuntimeCache();
                 sender.sendMessage("§aПовернено календарний авто-таймер (AUTO).");
             }
             default -> sender.sendMessage("§e/advadmin event <start|pause|reset-timer>");

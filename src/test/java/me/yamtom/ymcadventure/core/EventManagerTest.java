@@ -103,4 +103,40 @@ class EventManagerTest {
             pm.close();
         }
     }
+
+    @Test
+    void scheduledToEpilogueCallsOnActivateBeforeOnEpilogueEnter() throws IOException {
+        EventConfig cfg;
+        try (InputStream in = getClass().getResourceAsStream("/events/first_settlement/event.yml")) {
+            assertNotNull(in);
+            cfg = EventConfig.fromYaml(in);
+        }
+
+        PersistenceManager pm = new PersistenceManager(tempDir.resolve("em_skip.db").toFile(), Logger.getLogger("test"));
+        pm.open();
+        try {
+            java.util.List<String> calls = new java.util.ArrayList<>();
+            Instant afterEnd = cfg.endInstant().plusSeconds(60);
+            EventManager em = new EventManager(pm, Logger.getLogger("test"), Clock.fixed(afterEnd, ZoneOffset.UTC));
+            EventModule stub = new EventModule() {
+                @Override public String id() { return cfg.id(); }
+                @Override public String displayName() { return cfg.displayName(); }
+                @Override public EventConfig config() { return cfg; }
+                @Override public void onRegister() {}
+                @Override public void onActivate(Instant now) { calls.add("activate"); }
+                @Override public void onPhaseEnter(PhaseDef phase, Instant now) {}
+                @Override public void onTick(Instant now) {}
+                @Override public void onEpilogueEnter(Instant now) { calls.add("epilogue"); }
+                @Override public void onShutdown() {}
+            };
+
+            em.register(stub);
+            PersistenceManager.EventStateRecord state = pm.loadEventState(cfg.id()).orElseThrow();
+            assertEquals(java.util.List.of("activate", "epilogue"), calls);
+            assertEquals(EventLifecycleState.PERSISTENT, state.lifecycleState());
+            assertTrue(state.epilogueFired());
+        } finally {
+            pm.close();
+        }
+    }
 }

@@ -39,6 +39,16 @@ public final class ConstructionQueue {
     public static final String[] STAGE_NAMES = {"00_ruin", "01_prep", "02_building", "03_complete"};
     public static final int MAX_FOUNDATION_DEPTH = 12;
 
+    /** Ширина ділянки по осі X з урахуванням повороту структури (90°/270° міняють місцями X і Z). */
+    public static int rotatedSizeX(int sizeX, int sizeZ, int rotation) {
+        return Math.floorMod(rotation, 180) == 90 ? sizeZ : sizeX;
+    }
+
+    /** Довжина ділянки по осі Z з урахуванням повороту структури (90°/270° міняють місцями X і Z). */
+    public static int rotatedSizeZ(int sizeX, int sizeZ, int rotation) {
+        return Math.floorMod(rotation, 180) == 90 ? sizeX : sizeZ;
+    }
+
     public record FoundationResult(int blocksFilled, int maxDepth) {}
 
     private static final java.util.Set<String> SOIL_FLOOR_KEYS = java.util.Set.of(
@@ -258,7 +268,9 @@ public final class ConstructionQueue {
                 block.setBlockData(Bukkit.createBlockData(pb.blockState()), false);
             }
             buildFoundation(world, data, originX, originY, originZ, rotation, stageIndex);
-            saveSnapshot(world, projectId, originX, originY, originZ, data.sizeX(), data.sizeY(), data.sizeZ(), now);
+            int rsx = rotatedSizeX(data.sizeX(), data.sizeZ(), rotation);
+            int rsz = rotatedSizeZ(data.sizeX(), data.sizeZ(), rotation);
+            saveSnapshot(world, projectId, originX, originY, originZ, rsx, data.sizeY(), rsz, now);
         } catch (Exception e) {
             logger.log(Level.SEVERE, "[ConstructionQueue] Помилка початкової вставки " + structureType, e);
         }
@@ -266,9 +278,16 @@ public final class ConstructionQueue {
 
     public void snapshotPlot(World world, String projectId, String structureType,
                              int originX, int originY, int originZ, Instant now) {
+        snapshotPlot(world, projectId, structureType, originX, originY, originZ, 0, now);
+    }
+
+    public void snapshotPlot(World world, String projectId, String structureType,
+                             int originX, int originY, int originZ, int rotation, Instant now) {
         try {
             NbtStructureLoader.StructureData data = loadStructure(structureType, 0);
-            saveSnapshot(world, projectId, originX, originY, originZ, data.sizeX(), data.sizeY(), data.sizeZ(), now);
+            int rsx = rotatedSizeX(data.sizeX(), data.sizeZ(), rotation);
+            int rsz = rotatedSizeZ(data.sizeX(), data.sizeZ(), rotation);
+            saveSnapshot(world, projectId, originX, originY, originZ, rsx, data.sizeY(), rsz, now);
         } catch (Exception e) {
             logger.log(Level.WARNING, "[ConstructionQueue] Не вдалося зберегти baseline резервної ділянки " + projectId, e);
         }
@@ -346,8 +365,10 @@ public final class ConstructionQueue {
     private void resumeIfCleared(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
         try {
             NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
-            for (int x = rec.originX() >> 4; x <= (rec.originX() + data.sizeX() - 1) >> 4; x++) {
-                for (int z = rec.originZ() >> 4; z <= (rec.originZ() + data.sizeZ() - 1) >> 4; z++) {
+            int rsx = rotatedSizeX(data.sizeX(), data.sizeZ(), rec.rotation());
+            int rsz = rotatedSizeZ(data.sizeX(), data.sizeZ(), rec.rotation());
+            for (int x = rec.originX() >> 4; x <= (rec.originX() + rsx - 1) >> 4; x++) {
+                for (int z = rec.originZ() >> 4; z <= (rec.originZ() + rsz - 1) >> 4; z++) {
                     if (!world.isChunkLoaded(x, z)) return;
                 }
             }
@@ -363,8 +384,10 @@ public final class ConstructionQueue {
     private void tryStartBuild(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
         try {
             NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
-            if (!visibilityGuard.canModifyPlot(world, rec.originX(), rec.originY(), rec.originZ(), data.sizeX(), data.sizeZ())
-                    && !visibilityGuard.canForcePlot(world, rec.originX(), rec.originZ(), data.sizeX(), data.sizeZ(),
+            int rsx = rotatedSizeX(data.sizeX(), data.sizeZ(), rec.rotation());
+            int rsz = rotatedSizeZ(data.sizeX(), data.sizeZ(), rec.rotation());
+            if (!visibilityGuard.canModifyPlot(world, rec.originX(), rec.originY(), rec.originZ(), rsx, rsz)
+                    && !visibilityGuard.canForcePlot(world, rec.originX(), rec.originZ(), rsx, rsz,
                             waitedSeconds(rec, now))) {
                 persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", now.getEpochSecond() + config.retryDelaySeconds(), null));
                 return;
@@ -424,8 +447,10 @@ public final class ConstructionQueue {
                 activeBatches.remove(rec.projectId());
                 NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
                 buildFoundation(world, data, rec.originX(), rec.originY(), rec.originZ(), rec.rotation(), rec.targetStage());
+                int rsx = rotatedSizeX(data.sizeX(), data.sizeZ(), rec.rotation());
+                int rsz = rotatedSizeZ(data.sizeX(), data.sizeZ(), rec.rotation());
                 saveSnapshot(world, rec.projectId(), rec.originX(), rec.originY(), rec.originZ(),
-                        data.sizeX(), data.sizeY(), data.sizeZ(), now);
+                        rsx, data.sizeY(), rsz, now);
                 persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
                         rec.projectId(), rec.settlementId(), rec.structureType(),
                         rec.originX(), rec.originY(), rec.originZ(), rec.rotation(),
@@ -465,9 +490,11 @@ public final class ConstructionQueue {
         Optional<String> snapOpt = persistence.loadPlotSnapshot(rec.projectId());
         if (snapOpt.isEmpty()) return Optional.empty();
         Map<String, String> baseline = JsonMini.readStringMap(snapOpt.get());
-        for (int x = 0; x < data.sizeX(); x++) {
+        int rsx = rotatedSizeX(data.sizeX(), data.sizeZ(), rec.rotation());
+        int rsz = rotatedSizeZ(data.sizeX(), data.sizeZ(), rec.rotation());
+        for (int x = 0; x < rsx; x++) {
             for (int y = 0; y < data.sizeY(); y++) {
-                for (int z = 0; z < data.sizeZ(); z++) {
+                for (int z = 0; z < rsz; z++) {
                     Block b = world.getBlockAt(rec.originX() + x, rec.originY() + y, rec.originZ() + z);
                     BlockState st = b.getState();
                     if (st instanceof Container cont && !cont.getInventory().isEmpty()) {

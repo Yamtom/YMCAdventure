@@ -55,7 +55,7 @@ class NbtStructureLoaderTest {
                 String path = "/events/first_settlement/structures/" + plot + "/" + stage + ".nbt";
                 try (InputStream in = getClass().getResourceAsStream(path)) {
                     boolean found = NbtStructureLoader.load(in).blocks().stream().anyMatch(b ->
-                            b.blockState().matches("minecraft:(barrel|chest|lectern|cobblestone_wall)(\\[.*)?")
+                            b.blockState().matches("minecraft:(barrel|chest|lectern)(\\[.*)?")
                                     && Math.abs(b.x() - 3) <= 6 && Math.abs(b.z() - 3) <= 6);
                     assertTrue(found, "Немає схованки: " + plot + "/" + stage);
                 }
@@ -69,5 +69,19 @@ class NbtStructureLoaderTest {
         assertArrayEquals(new int[]{4, 2}, NbtStructureLoader.rotatePos(2, 3, 10, 8, 90));
         assertArrayEquals(new int[]{7, 4}, NbtStructureLoader.rotatePos(2, 3, 10, 8, 180));
         assertArrayEquals(new int[]{3, 7}, NbtStructureLoader.rotatePos(2, 3, 10, 8, 270));
+    }
+
+    @Test
+    void rotatedDimensionsSwapOn90And270() {
+        assertEquals(11, ConstructionQueue.rotatedSizeX(11, 9, 0));
+        assertEquals(9, ConstructionQueue.rotatedSizeZ(11, 9, 0));
+        assertEquals(9, ConstructionQueue.rotatedSizeX(11, 9, 90));
+        assertEquals(11, ConstructionQueue.rotatedSizeZ(11, 9, 90));
+        assertEquals(11, ConstructionQueue.rotatedSizeX(11, 9, 180));
+        assertEquals(9, ConstructionQueue.rotatedSizeZ(11, 9, 180));
+        assertEquals(9, ConstructionQueue.rotatedSizeX(11, 9, 270));
+        assertEquals(11, ConstructionQueue.rotatedSizeZ(11, 9, 270));
+        assertEquals(9, ConstructionQueue.rotatedSizeX(11, 9, -90));
+        assertEquals(11, ConstructionQueue.rotatedSizeZ(11, 9, -90));
     }
 }

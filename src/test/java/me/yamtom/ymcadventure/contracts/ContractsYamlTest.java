@@ -35,7 +35,7 @@ class ContractsYamlTest {
             dm = DialogueManager.fromYaml(dIn);
         }
 
-        assertEquals(23, cm.allContracts().size(), "Очікувалось 23 контракти");
+        assertEquals(25, cm.allContracts().size(), "Очікувалось 25 контрактів");
         assertEquals(3, cm.allStoryQuests().size(), "Очікувалось 3 сюжетні мініквести");
 
         Set<String> expectedExamples = Set.of(
@@ -75,6 +75,10 @@ class ContractsYamlTest {
         assertTrue(firstDays.containsAll(List.of("night_watch", "expedition_old_road")), firstDays.toString());
 
         List<ContractDef> qmFirstHearth = cm.availableForPhase(pm, "first_hearth", "quartermaster");
+        assertEquals(java.util.Map.of("wool", 8), qmFirstHearth.stream()
+                .filter(c -> c.id().equals("wool_for_shelter")).findFirst().orElseThrow().storageEffects());
+        assertEquals(java.util.Map.of("coal", 8), qmFirstHearth.stream()
+                .filter(c -> c.id().equals("fuel_for_shelter")).findFirst().orElseThrow().storageEffects());
         ContractDef missingSupplies = qmFirstHearth.stream()
                 .filter(c -> "the_missing_supplies".equals(c.id()))
                 .findFirst()

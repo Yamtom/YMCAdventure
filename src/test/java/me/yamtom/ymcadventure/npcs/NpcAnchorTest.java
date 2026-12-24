@@ -45,6 +45,17 @@ class NpcAnchorTest {
         }
     }
 
+    @Test
+    void leashRescuesFromBothRoofsAndPits() {
+        assertFalse(NPCManager.needsLeashTeleport(0.0, 70.0, 70.0));
+        assertFalse(NPCManager.needsLeashTeleport(1.0, 68.5, 70.0));
+        assertFalse(NPCManager.needsLeashTeleport(1.0, 72.0, 70.0));
+        assertFalse(NPCManager.needsLeashTeleport(1.0, 68.0, 70.0));
+        assertTrue(NPCManager.needsLeashTeleport(150.0, 70.0, 70.0));
+        assertTrue(NPCManager.needsLeashTeleport(1.0, 72.5, 70.0));
+        assertTrue(NPCManager.needsLeashTeleport(1.0, 67.5, 70.0));
+    }
+
     private static String at(NbtStructureLoader.StructureData data, int x, int y, int z) {
         return data.blocks().stream().filter(b -> b.x() == x && b.y() == y && b.z() == z)
                 .map(NbtStructureLoader.PlacedBlock::blockState).findFirst().orElse("minecraft:air");
