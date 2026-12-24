@@ -20,6 +20,18 @@ commands:
     usage: /advadmin <status|verify-structures|settlement|construction|event|reload>
     aliases: [ymcadmin]
     permission: ymcadventure.admin
+  mem:
+    description: Стан Java Heap пам'яті та GC-обізнаного сторожа YMC MemoryGuard
+    usage: /mem
+    permission: ymcadventure.admin
+  memgc:
+    description: Примусово виконати System.gc() і показати звільнену пам'ять
+    usage: /memgc
+    permission: ymcadventure.admin
+  memcancel:
+    description: Скасувати активний відлік автоперезавантаження по пам'яті
+    usage: /memcancel
+    permission: ymcadventure.admin
 
 permissions:
   ymcadventure.use:

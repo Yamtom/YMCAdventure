@@ -8,6 +8,7 @@ import me.yamtom.ymcadventure.commands.AdvAdminCommand;
 import me.yamtom.ymcadventure.commands.SettlementCommand;
 import me.yamtom.ymcadventure.commands.YmcAdventureCommand;
 import me.yamtom.ymcadventure.core.EventManager;
+import me.yamtom.ymcadventure.core.MemoryGuard;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.events.FirstSettlementModule;
 import me.yamtom.ymcadventure.hooks.BlueMapHook;
@@ -26,6 +27,7 @@ public final class YMCAdventure extends JavaPlugin {
     private PersistenceManager persistence;
     private EventManager eventManager;
     private FirstSettlementModule firstSettlement;
+    private MemoryGuard memoryGuard;
 
     @Override
     public void onEnable() {
@@ -64,6 +66,14 @@ public final class YMCAdventure extends JavaPlugin {
         PluginCommand ymcCmd = Objects.requireNonNull(getCommand("ymcadventure"));
         ymcCmd.setExecutor(new YmcAdventureCommand(this, persistence, firstSettlement, mapUrl));
 
+        this.memoryGuard = new MemoryGuard(this, getConfig().getConfigurationSection("memory_guard"), getLogger());
+        Objects.requireNonNull(getCommand("mem")).setExecutor(memoryGuard);
+        Objects.requireNonNull(getCommand("memgc")).setExecutor(memoryGuard);
+        Objects.requireNonNull(getCommand("memcancel")).setExecutor(memoryGuard);
+        if (memoryGuard.isEnabled()) {
+            memoryGuard.start();
+        }
+
         long intervalSec = Math.max(10L, getConfig().getLong("database.scheduler_interval_seconds", 20L));
         long intervalTicks = intervalSec * 20L;
         Bukkit.getScheduler().runTaskTimer(this, () -> eventManager.tickAll(), intervalTicks, intervalTicks);
@@ -74,6 +84,9 @@ public final class YMCAdventure extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (memoryGuard != null) {
+            memoryGuard.stop();
+        }
         if (eventManager != null) {
             eventManager.shutdownAll();
         }

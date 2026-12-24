@@ -13,3 +13,13 @@ database:
   file: ymc_adventure.db
   # Асинхронний інтервал перевірки авто-таймера (секунди)
   scheduler_interval_seconds: 20
+
+memory_guard:
+  enabled: true
+  check_interval_seconds: 15
+  gc_threshold_mb: 1550
+  gc_cooldown_seconds: 90
+  warn_mb: 1850
+  restart_mb: 2100
+  required_strikes: 2
+  countdown_seconds: 30
