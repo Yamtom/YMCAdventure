@@ -25,6 +25,7 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.settlements.SettlementLocator;
 import me.yamtom.ymcadventure.core.PhaseManager;
 import me.yamtom.ymcadventure.settlements.SettlementState;
 
@@ -93,7 +94,8 @@ public final class NPCManager implements Listener {
             if (!phaseManager.isPhaseUnlocked(currentPhaseId, profile.unlockedPhase())) {
                 continue;
             }
-            Location anchor = resolveAnchor(world, settlement, profile);
+            Location anchor = resolveAnchor(world, settlement, profile,
+                    persistence.loadAllConstructions(settlementId));
             if (!world.isChunkLoaded(anchor.getBlockX() >> 4, anchor.getBlockZ() >> 4)) {
                 continue;
             }
@@ -124,13 +126,31 @@ public final class NPCManager implements Listener {
         return (role == null || role.isBlank()) ? Optional.empty() : Optional.of(role);
     }
 
-    private Location resolveAnchor(World world, PersistenceManager.SettlementRecord settlement, DialogueManager.NpcProfile profile) {
-        SettlementState.PlotDef plot = SettlementState.BY_ID.get(profile.buildingId());
+    /** Фермер і Коваль чекають біля криниці, доки їхню споруду не добудовано. */
+    public static boolean isCamping(String role, List<PersistenceManager.ConstructionRecord> all) {
+        String building = "farmer".equals(role) ? "farm_granary" : "blacksmith".equals(role) ? "blacksmith" : null;
+        if (building == null) return false;
+        return all.stream().noneMatch(c -> building.equals(c.projectId()) && c.stageIndex() >= 3);
+    }
+
+    private Location resolveAnchor(World world, PersistenceManager.SettlementRecord settlement,
+                                   DialogueManager.NpcProfile profile,
+                                   List<PersistenceManager.ConstructionRecord> all) {
+        boolean camping = isCamping(profile.role(), all);
+        String buildingId = camping ? "well_plaza" : profile.buildingId();
+        double offsetX = camping ? ("farmer".equals(profile.role()) ? 7.5 : 1.5) : profile.offsetX();
+        double offsetZ = camping ? ("farmer".equals(profile.role()) ? 4.5 : 6.5) : profile.offsetZ();
+        SettlementState.PlotDef plot = SettlementState.BY_ID.get(buildingId);
         int baseX = settlement.centerX() + (plot != null ? plot.dx() : 0);
         int baseZ = settlement.centerZ() + (plot != null ? plot.dz() : 0);
-        double x = baseX + profile.offsetX();
-        double z = baseZ + profile.offsetZ();
-        int groundY = world.getHighestBlockYAt((int) Math.floor(x), (int) Math.floor(z));
+        double x = baseX + offsetX;
+        double z = baseZ + offsetZ;
+        // У зведеній споруді стаємо на підлогу, а не на дах (пошук ґрунту зверху знайшов би дах)
+        PersistenceManager.ConstructionRecord built = all.stream()
+                .filter(c -> buildingId.equals(c.projectId()) && (camping || c.stageIndex() >= 2))
+                .findFirst().orElse(null);
+        if (built != null) return new Location(world, x, built.originY() + 1.0, z);
+        int groundY = SettlementLocator.groundY(world, (int) Math.floor(x), (int) Math.floor(z));
         double y = Math.max(settlement.centerY(), groundY + 1.0);
         return new Location(world, x, y, z);
     }

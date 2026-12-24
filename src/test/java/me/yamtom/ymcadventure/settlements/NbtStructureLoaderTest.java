@@ -47,6 +47,22 @@ class NbtStructureLoaderTest {
         assertEquals(32, count, "Очікувалось рівно 32 .nbt файли (8 споруд × 4 стадії)");
     }
 
+    /** Фрагмент щоденника можна знайти на будь-якій стадії споруди (див. onInteractBlock). */
+    @Test
+    void everyStageOfFragmentPlotsKeepsAHidingPlace() throws IOException {
+        for (String plot : List.of("well_plaza", "watchtower", "warehouse")) {
+            for (String stage : ConstructionQueue.STAGE_NAMES) {
+                String path = "/events/first_settlement/structures/" + plot + "/" + stage + ".nbt";
+                try (InputStream in = getClass().getResourceAsStream(path)) {
+                    boolean found = NbtStructureLoader.load(in).blocks().stream().anyMatch(b ->
+                            b.blockState().matches("minecraft:(barrel|chest|lectern|cobblestone_wall)(\\[.*)?")
+                                    && Math.abs(b.x() - 3) <= 6 && Math.abs(b.z() - 3) <= 6);
+                    assertTrue(found, "Немає схованки: " + plot + "/" + stage);
+                }
+            }
+        }
+    }
+
     @Test
     void rotatesCoordinatesDeterministically() {
         assertArrayEquals(new int[]{2, 3}, NbtStructureLoader.rotatePos(2, 3, 10, 8, 0));

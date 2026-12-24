@@ -10,6 +10,7 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.DyeColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.banner.Pattern;
 import org.bukkit.block.banner.PatternType;
@@ -19,6 +20,7 @@ import org.bukkit.inventory.meta.BannerMeta;
 import org.bukkit.inventory.meta.BookMeta;
 import org.bukkit.inventory.meta.CompassMeta;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import me.yamtom.ymcadventure.core.EventConfig;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
@@ -91,6 +93,11 @@ public final class RewardManager {
         return granted;
     }
 
+    /** Лист указує лише околицю (крок 100 блоків), щоб форпост іще треба було пошукати. */
+    public static int approximate(int coordinate) {
+        return Math.round(coordinate / 100.0f) * 100;
+    }
+
     public ItemStack createStarterLetter(int x, int z, String title, String author, List<String> pages) {
         ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
         BookMeta meta = (BookMeta) book.getItemMeta();
@@ -98,7 +105,7 @@ public final class RewardManager {
         meta.author(Component.text(author));
         List<Component> compPages = new ArrayList<>();
         for (String p : pages) {
-            compPages.add(Component.text(p.replace("{x}", String.valueOf(x)).replace("{z}", String.valueOf(z))));
+            compPages.add(Component.text(p.replace("{x}", "близько " + approximate(x)).replace("{z}", "близько " + approximate(z))));
         }
         meta.pages(compPages);
         book.setItemMeta(meta);
@@ -169,6 +176,22 @@ public final class RewardManager {
         }
         compass.setItemMeta(meta);
         return compass;
+    }
+
+    private static final NamespacedKey INVOICE_KEY = NamespacedKey.fromString("ymcadventure:invoice");
+
+    public ItemStack createInvoice() {
+        ItemStack paper = namedItem(Material.PAPER, "§6Накладна зі старих припасів",
+                List.of("§7Знайдена на руїнах складу.", "§7Віддайте її Інтенданту."));
+        ItemMeta meta = paper.getItemMeta();
+        meta.getPersistentDataContainer().set(INVOICE_KEY, PersistentDataType.BYTE, (byte) 1);
+        paper.setItemMeta(meta);
+        return paper;
+    }
+
+    public static boolean isInvoice(ItemStack item) {
+        return item != null && item.hasItemMeta()
+                && item.getItemMeta().getPersistentDataContainer().has(INVOICE_KEY, PersistentDataType.BYTE);
     }
 
     public ItemStack createLoreBook(String title, String author, String text) {

@@ -91,8 +91,7 @@ public final class ContractGui implements Listener {
                 if (r.isHunt()) {
                     lore.add("§f  • Ворожі моби: §e" + r.huntHostiles());
                 } else {
-                    String lbl = (r.isTag() ? r.materialTag() : r.material()).replace("minecraft:", "");
-                    lore.add("§f  • " + lbl + " ×" + r.amount());
+                    lore.add("§f  • " + DeliveryManager.label(r) + " ×" + r.amount());
                 }
             }
             if (!c.rewards().isEmpty()) {

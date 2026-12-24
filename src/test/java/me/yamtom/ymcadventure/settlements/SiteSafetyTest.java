@@ -21,6 +21,24 @@ class SiteSafetyTest {
     }
 
     @Test
+    void canopyIsNotGround() {
+        for (String s : List.of("oak_leaves", "spruce_log", "oak_wood", "brown_mushroom_block",
+                "mushroom_stem", "bamboo", "bee_nest", "snow")) {
+            assertTrue(SiteSafety.isCanopy(s), s);
+        }
+        for (String s : List.of("grass_block", "stone", "dirt_path", "snow_block", "moss_block",
+                "oak_planks", "stripped_oak_log", "stripped_oak_wood", "water")) {
+            assertFalse(SiteSafety.isCanopy(s), s);
+        }
+    }
+
+    @Test
+    void starterLetterGivesOnlyTheNeighbourhood() {
+        assertEquals(-600, me.yamtom.ymcadventure.contracts.RewardManager.approximate(-560));
+        assertEquals(100, me.yamtom.ymcadventure.contracts.RewardManager.approximate(144));
+    }
+
+    @Test
     void expeditionTargetStaysInsideBorder() {
         ContractDef.Site site = new ContractDef.Site(500, 90, 24, "a", "b");
         assertArrayEquals(new int[]{600, 0}, site.target(100, 0, 2000));

@@ -102,7 +102,7 @@ public final class SettlementLocator {
             }
         }
         loadChunksAsync(plugin, world, chunkKeys, () -> {
-            int centerY = world.getHighestBlockYAt(cx, cz);
+            int centerY = groundY(world, cx, cz);
             if (centerY >= 62 && centerY <= 118) {
                 Block top = world.getBlockAt(cx, centerY, cz);
                 if (!top.isLiquid() && top.getType() != Material.ICE && top.getType() != Material.LAVA) {
@@ -111,7 +111,7 @@ public final class SettlementLocator {
                     int liquids = 0;
                     for (int dx = -24; dx <= 24; dx += 12) {
                         for (int dz = -24; dz <= 24; dz += 12) {
-                            int y = world.getHighestBlockYAt(cx + dx, cz + dz);
+                            int y = groundY(world, cx + dx, cz + dz);
                             minY = Math.min(minY, y);
                             maxY = Math.max(maxY, y);
                             if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
@@ -144,7 +144,7 @@ public final class SettlementLocator {
         world.getChunkAtAsync(cx >> 4, cz >> 4).thenRun(() ->
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (!plugin.isEnabled()) return;
-                    int cy = world.getHighestBlockYAt(cx, cz);
+                    int cy = groundY(world, cx, cz);
                     findConflictAsync(plugin, world, cx, cy, cz, conflict -> {
                         if (conflict.isEmpty()) {
                             callback.accept(new int[]{cx, cy, cz});
@@ -161,7 +161,7 @@ public final class SettlementLocator {
         for (int[] p : candidatePoints(world)) {
             int cx = p[0];
             int cz = p[1];
-            int centerY = world.getHighestBlockYAt(cx, cz);
+            int centerY = groundY(world, cx, cz);
             if (centerY < 62 || centerY > 118) continue;
             Block top = world.getBlockAt(cx, centerY, cz);
             if (top.isLiquid() || top.getType() == Material.ICE || top.getType() == Material.LAVA) continue;
@@ -170,7 +170,7 @@ public final class SettlementLocator {
             int liquids = 0;
             for (int dx = -24; dx <= 24; dx += 12) {
                 for (int dz = -24; dz <= 24; dz += 12) {
-                    int y = world.getHighestBlockYAt(cx + dx, cz + dz);
+                    int y = groundY(world, cx + dx, cz + dz);
                     minY = Math.min(minY, y);
                     maxY = Math.max(maxY, y);
                     if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
@@ -181,7 +181,7 @@ public final class SettlementLocator {
         }
         candidates.sort(Comparator.comparingInt(c -> c[0]));
         for (int[] c : candidates) {
-            int y = world.getHighestBlockYAt(c[1], c[2]);
+            int y = groundY(world, c[1], c[2]);
             if (findConflict(world, c[1], y, c[2]).isEmpty()) {
                 return new int[]{c[1], y, c[2]};
             }
@@ -301,8 +301,23 @@ public final class SettlementLocator {
         return (((long) chX) << 32) | (chZ & 0xFFFFFFFFL);
     }
 
+    /**
+     * Висота ґрунту (або води) в колонці. На відміну від {@code getHighestBlockYAt},
+     * не зупиняється на кронах, стовбурах та нетвердих блоках.
+     */
+    public static int groundY(World world, int x, int z) {
+        int y = world.getHighestBlockYAt(x, z);
+        while (y > world.getMinHeight()) {
+            Block b = world.getBlockAt(x, y, z);
+            Material type = b.getType();
+            if (b.isLiquid() || (type.isSolid() && !SiteSafety.isCanopy(type.getKey().getKey()))) break;
+            y--;
+        }
+        return y;
+    }
+
     private static int plotY(World world, int cy, int ox, int oz) {
-        return Math.max(cy - 2, Math.min(cy + 3, world.getHighestBlockYAt(ox + 3, oz + 3)));
+        return Math.max(cy - 2, Math.min(cy + 3, groundY(world, ox + 3, oz + 3)));
     }
 
     /**
@@ -311,6 +326,14 @@ public final class SettlementLocator {
      */
     public void initializeOutpost(World world, String settlementId, int cx, int cy, int cz, Instant now) {
         logger.info("[SettlementLocator] Ініціалізація форпосту '" + settlementId + "' на (" + cx + ", " + cy + ", " + cz + ")");
+
+        // Зарослі гравійно-земляні стежки до криниці
+        // Прокладаємо ДО знімків ділянок: стежка заходить на ратушу й ферму, і інакше
+        // перевірка блоків гравців назавжди призупинила б їхнє будівництво
+        for (int i = -18; i <= 18; i++) {
+            placePathDot(world, cx + i, cz);
+            placePathDot(world, cx, cz + i);
+        }
 
         for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
             int ox = cx + plot.dx();
@@ -329,12 +352,6 @@ public final class SettlementLocator {
             ));
         }
 
-        // Зарослі гравійно-земляні стежки до криниці
-        for (int i = -18; i <= 18; i++) {
-            placePathDot(world, cx + i, cz);
-            placePathDot(world, cx, cz + i);
-        }
-
         PersistenceManager.SettlementRecord cur = persistence.loadSettlement(settlementId).orElse(
                 new PersistenceManager.SettlementRecord(settlementId, null, world.getName(),
                         cx, cy, cz, false, null, null, "{}", "{}", "[]", true)
@@ -347,7 +364,7 @@ public final class SettlementLocator {
     }
 
     private void placePathDot(World world, int x, int z) {
-        int y = world.getHighestBlockYAt(x, z);
+        int y = groundY(world, x, z);
         Block b = world.getBlockAt(x, y, z);
         if (b.getType() == Material.GRASS_BLOCK || b.getType() == Material.DIRT || b.getType() == Material.PODZOL) {
             int hash = Math.abs((x * 31 + z * 17) % 5);

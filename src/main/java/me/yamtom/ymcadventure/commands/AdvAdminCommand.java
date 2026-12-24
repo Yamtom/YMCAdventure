@@ -11,6 +11,7 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import me.yamtom.ymcadventure.core.EventManager;
+import me.yamtom.ymcadventure.settlements.SettlementLocator;
 import me.yamtom.ymcadventure.core.EventScheduler;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
@@ -130,7 +131,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
             try {
                 int x = Integer.parseInt(args[2]);
                 int z = Integer.parseInt(args[3]);
-                int y = world.getHighestBlockYAt(x, z);
+                int y = SettlementLocator.groundY(world, x, z);
                 boolean force = args.length >= 5 && "force".equalsIgnoreCase(args[4]);
                 if (force) {
                     module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());

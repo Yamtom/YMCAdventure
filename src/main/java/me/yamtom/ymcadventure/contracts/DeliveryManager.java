@@ -37,6 +37,15 @@ public final class DeliveryManager {
         this.rewardManager = rewardManager;
     }
 
+    /** Предмети з {@code contracts.yml}, яких немає серед ванільних матеріалів. */
+    public static final String INVOICE = "ymc:invoice";
+    public static final String COOKED_FOOD = "ymc:cooked_food";
+    public static final Set<String> CUSTOM_ITEMS = Set.of(INVOICE, COOKED_FOOD);
+
+    private static final Set<Material> COOKED = Set.of(
+            Material.COOKED_BEEF, Material.COOKED_PORKCHOP, Material.COOKED_CHICKEN, Material.COOKED_MUTTON,
+            Material.COOKED_RABBIT, Material.COOKED_COD, Material.COOKED_SALMON);
+
     public record DeliveryResult(boolean success, String messageUk) {}
 
     public DeliveryResult tryComplete(Player player, ContractDef contract, Instant now) {
@@ -86,9 +95,8 @@ public final class DeliveryManager {
             for (ContractDef.Requirement req : contract.requirements()) {
                 int have = countMatching(inv, req);
                 if (have < req.amount()) {
-                    String needLabel = req.isTag() ? req.materialTag() : req.material();
                     return new DeliveryResult(false,
-                            "§cБракує предметів: §f" + needLabel.replace("minecraft:", "")
+                            "§cБракує предметів: §f" + label(req)
                                     + " §7(" + have + " / " + req.amount() + ")");
                 }
             }
@@ -191,14 +199,27 @@ public final class DeliveryManager {
             };
         }
         if (req.material() == null) return false;
+        if (COOKED_FOOD.equals(req.material())) return COOKED.contains(mat);
         Material target = Material.matchMaterial(req.material());
         return target != null && mat == target;
+    }
+
+    public static String label(ContractDef.Requirement req) {
+        String id = req.isTag() ? req.materialTag() : req.material();
+        if (INVOICE.equals(id)) return "накладна зі складу";
+        if (COOKED_FOOD.equals(id)) return "смажене м'ясо чи риба";
+        return id.replace("minecraft:", "");
+    }
+
+    private static boolean matchesItem(ItemStack item, ContractDef.Requirement req) {
+        if (INVOICE.equals(req.material())) return RewardManager.isInvoice(item);
+        return matchesRequirement(item.getType(), req);
     }
 
     private int countMatching(PlayerInventory inv, ContractDef.Requirement req) {
         int total = 0;
         for (ItemStack item : inv.getStorageContents()) {
-            if (item != null && matchesRequirement(item.getType(), req)) {
+            if (item != null && matchesItem(item, req)) {
                 total += item.getAmount();
             }
         }
@@ -210,7 +231,7 @@ public final class DeliveryManager {
         ItemStack[] contents = inv.getStorageContents();
         for (int i = 0; i < contents.length && remaining > 0; i++) {
             ItemStack item = contents[i];
-            if (item == null || !matchesRequirement(item.getType(), req)) continue;
+            if (item == null || !matchesItem(item, req)) continue;
             int take = Math.min(remaining, item.getAmount());
             if (take >= item.getAmount()) {
                 contents[i] = null;

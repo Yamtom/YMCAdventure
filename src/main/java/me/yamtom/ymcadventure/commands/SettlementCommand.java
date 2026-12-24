@@ -4,12 +4,17 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import me.yamtom.ymcadventure.contracts.ContractDef;
 import me.yamtom.ymcadventure.core.EventLifecycleState;
+import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.core.PhaseDef;
 import me.yamtom.ymcadventure.events.FirstSettlementModule;
@@ -97,16 +102,53 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("Ця команда доступна лише для гравців.");
             return;
         }
-        int done = persistence.countPlayerCompletions(player.getUniqueId());
-        int fragCount = persistence.loadQuestProgress(player.getUniqueId(), "a_forgotten_history")
-                .map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
-        int huntCount = persistence.loadQuestProgress(player.getUniqueId(), "eyes_in_the_dark")
-                .map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
-
+        UUID uuid = player.getUniqueId();
         player.sendMessage("§6§lМій журнал поселення");
-        player.sendMessage("§7• Виконані контракти: §f" + done);
-        player.sendMessage("§7• Знайдені фрагменти щоденника: §f" + fragCount + " / 3");
-        player.sendMessage("§7• Очищення околиць (полювання): §f" + huntCount + " / 15");
+        player.sendMessage("§7• Виконані контракти: §f" + persistence.countPlayerCompletions(uuid));
+
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (set == null || !set.discovered() || set.centerX() == null || set.centerZ() == null) {
+            player.sendMessage("§7• Спершу знайдіть покинутий форпост: орієнтир є у старому листі.");
+            return;
+        }
+
+        Set<String> found = persistence.loadQuestProgress(uuid, "a_forgotten_history")
+                .map(r -> JsonMini.readStringSet(r.fragmentsJson())).orElse(Set.of());
+        player.sendMessage("§7• Фрагменти щоденника: §f" + found.size() + " / 3");
+        String[] places = {"біля криниці", "у сторожовій вежі", "на складі"};
+        for (int i = 0; i < places.length; i++) {
+            if (!found.contains("frag_" + (i + 1))) {
+                player.sendMessage("§8    пошукайте в бочці чи скрині " + places[i]);
+            }
+        }
+
+        String phaseId = persistence.loadEventState(module.id())
+                .map(PersistenceManager.EventStateRecord::currentPhaseId)
+                .orElse(module.phaseManager().firstPhase().id());
+        if (module.phaseManager().isPhaseUnlocked(phaseId, "first_hearth")
+                && persistence.getLastCompletionTime(uuid, "the_missing_supplies") == null) {
+            player.sendMessage("§7• Зниклі припаси: §fнакладна в бочці на руїнах складу, віддати Інтенданту");
+        }
+
+        World world = module.getEventWorld();
+        for (ContractDef c : module.contractManager().allContracts()) {
+            if (!module.phaseManager().isPhaseUnlocked(phaseId, c.phase())) continue;
+            var quest = persistence.loadQuestProgress(uuid, c.id());
+            if ("HUNT".equals(c.type())) {
+                int progress = quest.map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
+                player.sendMessage("§7• " + c.titleUk() + ": §f" + progress + " / " + c.huntGoal()
+                        + (c.nightOnly() ? " §8(вночі)" : ""));
+            } else if (c.site() != null && world != null) {
+                Long last = persistence.getLastCompletionTime(uuid, c.id());
+                boolean reached = quest.map(PersistenceManager.QuestProgressRecord::completed).orElse(false);
+                int[] t = c.site().target(set.centerX(), set.centerZ(), world.getWorldBorder().getSize());
+                String status = reached ? "поверніться по винагороду"
+                        : last != null && Instant.now().getEpochSecond() < last + c.cooldownHours() * 3600L
+                        ? "виконано, зачекайте" : "X: " + t[0] + ", Z: " + t[1];
+                player.sendMessage("§7• " + c.titleUk() + ": §f" + status);
+            }
+        }
+        player.sendMessage("§7• Замовлення приймають жителі поселення: клацніть по них.");
     }
 
     private void claimRewards(CommandSender sender) {

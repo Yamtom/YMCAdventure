@@ -178,6 +178,7 @@ def build_watchtower(stage: int) -> StructureBuilder:
         b.fill(1, 0, 1, 5, 0, 5, "minecraft:cobblestone")
         b.fill(1, 1, 1, 1, 3, 1, "minecraft:scaffolding")
         b.fill(5, 1, 5, 5, 3, 5, "minecraft:scaffolding")
+        b.set(3, 1, 3, "minecraft:barrel", {"facing": "up"})  # схованка фрагмента щоденника
         return b
     if stage == 2:
         b.fill(1, 0, 1, 5, 0, 5, "minecraft:stone_bricks")
@@ -186,6 +187,7 @@ def build_watchtower(stage: int) -> StructureBuilder:
         b.fill(2, 4, 2, 4, 4, 4, "minecraft:spruce_planks")
         b.set(3, 1, 5, "minecraft:air"); b.set(3, 2, 5, "minecraft:air")
         b.fill(5, 1, 0, 5, 5, 0, "minecraft:scaffolding")
+        b.set(3, 1, 2, "minecraft:barrel", {"facing": "up"})  # схованка фрагмента щоденника
         return b
     # stage 3 complete
     b.fill(1, 0, 1, 5, 0, 5, "minecraft:stone_bricks")
@@ -279,6 +281,7 @@ def build_warehouse(stage: int) -> StructureBuilder:
         b.corners(1, 1, 1, 9, 4, 7, "minecraft:spruce_log")
         b.set(5, 1, 7, "minecraft:air"); b.set(5, 2, 7, "minecraft:air")
         b.set(9, 1, 8, "minecraft:scaffolding"); b.set(9, 2, 8, "minecraft:scaffolding")
+        b.set(3, 1, 3, "minecraft:barrel", {"facing": "up"})  # схованка фрагмента щоденника
         return b
     b.fill(1, 0, 1, 9, 0, 7, "minecraft:stone_bricks")
     b.fill(2, 0, 2, 8, 0, 6, "minecraft:oak_planks")
@@ -322,6 +325,7 @@ def build_well_plaza(stage: int) -> StructureBuilder:
         b.set(3, 2, 3, "minecraft:oak_fence"); b.set(5, 2, 3, "minecraft:oak_fence")
         b.set(3, 2, 5, "minecraft:oak_fence"); b.set(5, 2, 5, "minecraft:oak_fence")
         b.set(4, 1, 6, "minecraft:lodestone")
+        b.set(2, 1, 6, "minecraft:barrel", {"facing": "up"})  # схованка фрагмента щоденника
         return b
     b.fill(0, 0, 0, 8, 0, 8, "minecraft:dirt_path")
     b.fill(1, 0, 1, 7, 0, 7, "minecraft:stone_bricks")
@@ -337,6 +341,7 @@ def build_well_plaza(stage: int) -> StructureBuilder:
     b.set(4, 1, 6, "minecraft:lodestone")  # для Pioneer's Compass!
     b.set(4, 1, 2, "minecraft:campfire", {"lit": "true"})
     b.set(1, 1, 4, "minecraft:bell")
+    b.set(2, 1, 6, "minecraft:barrel", {"facing": "up"})  # схованка фрагмента щоденника
     return b
 
 

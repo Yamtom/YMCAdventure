@@ -77,7 +77,7 @@ contracts:
     type: SUPPLY
     description: "Принесіть смажене м'ясо або рибу для вечірньої ватри."
     requirements:
-      - material: minecraft:cooked_beef
+      - material: ymc:cooked_food
         amount: 16
     reward:
       - material: minecraft:emerald
@@ -518,12 +518,10 @@ story_quests:
     npc: quartermaster
     type: ITEM_TURNIN
     goal: 1
-    description: "Відшукайте скриню зі старими припасами у підвалі або на руїнах складу і здайте знайдену накладну Інтенданту."
+    description: "Відшукайте накладну в бочці на руїнах складу і віддайте її Інтенданту."
     requirements:
-      - material: minecraft:chest
+      - material: ymc:invoice
         amount: 1
-      - material: minecraft:lantern
-        amount: 2
     reward:
       - material: minecraft:map
         amount: 1

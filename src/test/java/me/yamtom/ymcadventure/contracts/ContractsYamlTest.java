@@ -57,7 +57,7 @@ class ContractsYamlTest {
                 } else if (r.isTag()) {
                     assertTrue(List.of("minecraft:logs", "minecraft:wool", "minecraft:planks").contains(r.materialTag()),
                             "Непідтримуваний тег " + r.materialTag() + " у " + c.id());
-                } else {
+                } else if (!DeliveryManager.CUSTOM_ITEMS.contains(r.material())) {
                     assertNotNull(Material.matchMaterial(r.material()),
                             "Невідомий матеріал " + r.material() + " у " + c.id());
                 }
@@ -76,7 +76,13 @@ class ContractsYamlTest {
                 .orElseThrow(() -> new AssertionError("the_missing_supplies має бути доступним у Інтенданта на first_hearth"));
         assertFalse(missingSupplies.requirements().isEmpty(), "the_missing_supplies повинен мати вимоги");
         assertFalse(missingSupplies.rewards().isEmpty(), "the_missing_supplies повинен мати нагороди");
+        ContractDef.Requirement cooked = cm.byId("campfire_provisions").orElseThrow().requirements().get(0);
+        assertTrue(DeliveryManager.matchesRequirement(Material.COOKED_SALMON, cooked));
+        assertTrue(DeliveryManager.matchesRequirement(Material.COOKED_BEEF, cooked));
+        assertFalse(DeliveryManager.matchesRequirement(Material.BEEF, cooked));
+        assertEquals(DeliveryManager.INVOICE, missingSupplies.requirements().get(0).material());
         for (ContractDef.Requirement r : missingSupplies.requirements()) {
+            if (DeliveryManager.CUSTOM_ITEMS.contains(r.material())) continue;
             assertNotNull(Material.matchMaterial(r.material()),
                     "Невідомий матеріал вимоги " + r.material() + " у the_missing_supplies");
         }

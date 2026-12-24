@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -49,7 +50,9 @@ public final class ConstructionQueue {
             Material.SHORT_GRASS, Material.TALL_GRASS, Material.SNOW, Material.WATER,
             Material.OAK_LEAVES, Material.BIRCH_LEAVES, Material.SPRUCE_LEAVES,
             Material.DANDELION, Material.POPPY, Material.FERN, Material.DEAD_BUSH,
-            Material.VINE, Material.MOSS_CARPET
+            Material.VINE, Material.MOSS_CARPET,
+            // Смолоскипи ставлять заради світла; через них будівництво не зупиняється
+            Material.TORCH, Material.WALL_TORCH
     );
 
     private record ActiveBatch(
@@ -226,6 +229,10 @@ public final class ConstructionQueue {
                 }
                 continue;
             }
+            if ("PAUSED_CONFLICT".equals(rec.state())) {
+                resumeIfCleared(world, rec, now);
+                continue;
+            }
             if ("WAITING_DELAY".equals(rec.state()) && rec.nextTransitionUtc() != null && nowUtc >= rec.nextTransitionUtc()) {
                 persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", nowUtc, null));
                 rec = copyWithState(rec, "WAITING_HIDDEN", nowUtc, null);
@@ -273,6 +280,24 @@ public final class ConstructionQueue {
         return true;
     }
 
+    /** Знімає паузу, щойно гравці прибрали перешкоду; незавантажені ділянки не чіпає. */
+    private void resumeIfCleared(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
+        try {
+            NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
+            for (int x = rec.originX() >> 4; x <= (rec.originX() + data.sizeX() - 1) >> 4; x++) {
+                for (int z = rec.originZ() >> 4; z <= (rec.originZ() + data.sizeZ() - 1) >> 4; z++) {
+                    if (!world.isChunkLoaded(x, z)) return;
+                }
+            }
+            if (findPlayerConflict(world, rec, data).isEmpty()) {
+                persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", now.getEpochSecond(), null));
+                logger.info("[ConstructionQueue] Перешкоду прибрано, проєкт '" + rec.projectId() + "' продовжено.");
+            }
+        } catch (IOException e) {
+            logger.log(Level.WARNING, "[ConstructionQueue] Не вдалося перевірити паузу " + rec.projectId(), e);
+        }
+    }
+
     private void tryStartBuild(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
         try {
             NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
@@ -280,9 +305,15 @@ public final class ConstructionQueue {
                 persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", now.getEpochSecond() + config.retryDelaySeconds(), null));
                 return;
             }
-            if (config.preservePlayerBlocks() && hasPlayerConflict(world, rec, data)) {
-                persistence.saveConstruction(copyWithState(rec, "PAUSED_CONFLICT", null, "Виявлено змінені гравцем блоки або непорожній контейнер"));
-                logger.warning("[ConstructionQueue] Проєкт '" + rec.projectId() + "' призупинено — виявлено блоки гравця. Перевірте і запустіть /advadmin construction resume " + rec.projectId());
+            Optional<String> conflict = config.preservePlayerBlocks()
+                    ? findPlayerConflict(world, rec, data) : Optional.empty();
+            if (conflict.isPresent()) {
+                SettlementState.PlotDef plot = SettlementState.BY_ID.get(rec.projectId());
+                String where = (plot != null ? plot.displayUk() : rec.projectId()) + " — " + conflict.get();
+                persistence.saveConstruction(copyWithState(rec, "PAUSED_CONFLICT", null, where));
+                logger.warning("[ConstructionQueue] Проєкт '" + rec.projectId() + "' призупинено: " + where);
+                Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eМайстри зупинили роботу: §f" + where
+                        + "§e. Приберіть це, і вони продовжать."));
                 return;
             }
             List<NbtStructureLoader.PlacedBlock> ordered = data.orderedForPlacement();
@@ -359,9 +390,10 @@ public final class ConstructionQueue {
         }
     }
 
-    private boolean hasPlayerConflict(World world, PersistenceManager.ConstructionRecord rec, NbtStructureLoader.StructureData data) {
+    /** @return опис першої перешкоди з координатами */
+    private Optional<String> findPlayerConflict(World world, PersistenceManager.ConstructionRecord rec, NbtStructureLoader.StructureData data) {
         Optional<String> snapOpt = persistence.loadPlotSnapshot(rec.projectId());
-        if (snapOpt.isEmpty()) return false;
+        if (snapOpt.isEmpty()) return Optional.empty();
         Map<String, String> baseline = JsonMini.readStringMap(snapOpt.get());
         for (int x = 0; x < data.sizeX(); x++) {
             for (int y = 0; y < data.sizeY(); y++) {
@@ -369,7 +401,7 @@ public final class ConstructionQueue {
                     Block b = world.getBlockAt(rec.originX() + x, rec.originY() + y, rec.originZ() + z);
                     BlockState st = b.getState();
                     if (st instanceof Container cont && !cont.getInventory().isEmpty()) {
-                        return true;
+                        return Optional.of("речі в контейнері на " + position(b));
                     }
                     String key = x + "," + y + "," + z;
                     String expected = baseline.get(key);
@@ -377,15 +409,19 @@ public final class ConstructionQueue {
                     String actual = mat.getKey().toString();
                     if (expected != null && !expected.equals(actual)) {
                         if (mat != Material.AIR && !NATURAL_IGNORED_BLOCKS.contains(mat)) {
-                            return true;
+                            return Optional.of("сторонній блок на " + position(b));
                         }
                     } else if (expected == null && !mat.isAir() && !NATURAL_IGNORED_BLOCKS.contains(mat)) {
-                        return true;
+                        return Optional.of("сторонній блок на " + position(b));
                     }
                 }
             }
         }
-        return false;
+        return Optional.empty();
+    }
+
+    private static String position(Block b) {
+        return b.getX() + ", " + b.getY() + ", " + b.getZ();
     }
 
     private void saveSnapshot(World world, String projectId, int ox, int oy, int oz, int sx, int sy, int sz, Instant now) {

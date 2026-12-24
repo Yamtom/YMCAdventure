@@ -16,7 +16,18 @@ public final class SiteSafety {
                     + "crafting_table|furnace|chest|trapped_chest|barrel|ladder|rail|scaffolding|hay_block|bookshelf|"
                     + "iron_block|gold_block|diamond_block|emerald_block|redstone_wire|cake|anvil|cauldron|composter)$");
 
+    /** Дерева та інший «дах» над ґрунтом: при визначенні висоти землі їх пропускаємо. */
+    private static final Pattern CANOPY = Pattern.compile(
+            "_(leaves|mushroom_block)$"
+                    + "|^(?!stripped_).+_(log|wood)$"
+                    + "|^(mushroom_stem|bamboo|bee_nest|cocoa|vine|snow)$");
+
     private SiteSafety() {}
+
+    /** @param materialKey ключ матеріалу без простору назв, наприклад {@code oak_leaves} */
+    public static boolean isCanopy(String materialKey) {
+        return CANOPY.matcher(materialKey).find();
+    }
 
     /** @param materialKey ключ матеріалу без простору назв, наприклад {@code oak_planks} */
     public static boolean isManMade(String materialKey) {
