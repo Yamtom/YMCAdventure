@@ -19,6 +19,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -90,8 +91,10 @@ public final class FirstSettlementModule implements EventModule, Listener {
     private ConstructionQueue constructionQueue;
     private SettlementLocator locator;
 
-    private static final String VOTE_INVITE = "§6§l[Перше поселення] §eПоселенню час дати назву! "
-            + "Пропонуйте свою: §f/settlement vote <назва>§e. Голоси приймаються до 3 лютого.";
+    /** Клік підставляє команду в чат (Java); на Bedrock лишається звичайний текст. */
+    private static final Component VOTE_INVITE = Component.text(
+                    "§6§l[Перше поселення] §eДо 3 лютого назвіть поселення: §f/fs vote <назва>")
+            .clickEvent(ClickEvent.suggestCommand("/fs vote "));
 
     private static final Map<String, String> RESOURCE_NAMES_UK = Map.of(
             "timber", "деревини", "stone", "каменю", "food", "їжі",
@@ -328,10 +331,10 @@ public final class FirstSettlementModule implements EventModule, Listener {
 
         if (restored) {
             Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eСьогодні офіційно засновано й повністю відбудовано §f«"
-                    + chosenName + "»§e! Пам'ятні нагороди: §f/settlement rewards§e."));
+                    + chosenName + "»§e! Нагороди — у будь-якого жителя."));
         } else {
             Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eСьогодні офіційно засновано §f«" + chosenName
-                    + "»§e! Ваш внесок назавжди увійшов у хроніку — заберіть нагороди через §f/settlement rewards§e."));
+                    + "»§e! Ваш внесок назавжди увійшов у хроніку — нагороди — у будь-якого жителя."));
             Bukkit.broadcast(Component.text("§7Майстри громади спокійно завершать останні споруди у фоні, а поставки на дошці пришвидшать роботу."));
         }
 
@@ -528,7 +531,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
         if (!isNameVoteAnnounceable(now) || Bukkit.getOnlinePlayers().isEmpty()) return;
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
         if (set != null && set.discovered() && markOnce(set, "vote_announced", 1)) {
-            Bukkit.broadcast(Component.text(VOTE_INVITE));
+            Bukkit.broadcast(VOTE_INVITE);
         }
     }
 
@@ -602,25 +605,12 @@ public final class FirstSettlementModule implements EventModule, Listener {
             line = ("farmer".equals(role) ? "Ферму" : "Кузню")
                     + " ще не збудовано, тому я поки біля криниці. Принесеш припасів — майстри візьмуться до неї.";
         }
-        player.sendMessage(profile.displayName().replace('&', '§') + " §7» §f" + line);
-
+        grantFounderRewards(player, state);
         persistence.loadAllConstructions(SettlementState.DEFAULT_SETTLEMENT_ID).stream()
                 .filter(c -> "PAUSED_CONFLICT".equals(c.state()) && c.lastError() != null)
                 .forEach(c -> player.sendMessage("§eРоботу зупинено: §f" + c.lastError()));
-        if (persistence.loadAllConstructions(SettlementState.DEFAULT_SETTLEMENT_ID).stream()
-                .anyMatch(c -> "WAITING_HIDDEN".equals(c.state()))) {
-            player.sendMessage("§7Майстри готові взятися до роботи, але чекають, поки довкола стихне.");
-        }
 
-        // Дієгетична підказка без чисел: що саме гальмує поселення
-        Map<String, Integer> progress = settlement == null
-                ? Map.of() : JsonMini.readIntMap(settlement.phaseProgressJson());
-        String lacking = describeMissing(phaseId, progress);
-        if (!lacking.isEmpty()) {
-            player.sendMessage("§7Поселенню ще бракує: §f" + lacking);
-        }
-
-        // Якщо є доступні контракти для цього NPC — відкриваємо Bedrock-безпечну дошку
+        // Є замовлення — одразу дошка, без тексту в чаті (Bedrock-безпечно)
         List<ContractDef> available = contractManager.availableForPhase(phaseManager, phaseId, role);
         if (!available.isEmpty()) {
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
@@ -628,6 +618,30 @@ public final class FirstSettlementModule implements EventModule, Listener {
                     contractGui.open(player, phaseId, role, profile.titleRole().isBlank() ? "Замовлення" : profile.titleRole());
                 }
             }, 2L);
+            return;
+        }
+
+        player.sendMessage(profile.displayName().replace('&', '§') + " §7» §f" + line);
+        if (persistence.loadAllConstructions(SettlementState.DEFAULT_SETTLEMENT_ID).stream()
+                .anyMatch(c -> "WAITING_HIDDEN".equals(c.state()))) {
+            player.sendMessage("§7Майстри чекають, поки довкола стихне.");
+        }
+        // Дієгетична підказка без чисел: що саме гальмує поселення
+        Map<String, Integer> progress = settlement == null
+                ? Map.of() : JsonMini.readIntMap(settlement.phaseProgressJson());
+        String lacking = describeMissing(phaseId, progress);
+        if (!lacking.isEmpty()) {
+            player.sendMessage("§7Поселенню ще бракує: §f" + lacking);
+        }
+    }
+
+    /** Клік по будь-якому жителю після заснування віддає нагороди: команду набирати не треба. */
+    private void grantFounderRewards(Player player, PersistenceManager.EventStateRecord state) {
+        if (state == null || (state.lifecycleState() != EventLifecycleState.EPILOGUE
+                && state.lifecycleState() != EventLifecycleState.PERSISTENT)) return;
+        List<String> granted = rewardManager.claimFounderRewards(player, getEventWorld(), isSettlementFullyRestored());
+        if (!granted.isEmpty()) {
+            player.sendMessage("§a✦ Нагороди Засновника: §f" + String.join(", ", granted));
         }
     }
 
@@ -824,10 +838,10 @@ public final class FirstSettlementModule implements EventModule, Listener {
                 if (!notices.contains(EpilogueTransition.NOTICE_EPILOGUE)) {
                     player.sendMessage("§6§l[Перше поселення] §eПоки тебе не було, громада офіційно заснувала §f«" + name + "»§e!");
                     if (restored) {
-                        player.sendMessage("§7Усі споруди вже повністю відбудовано, а твій внесок назавжди збережено в §f/settlement rewards§7.");
+                        player.sendMessage("§7Усі споруди вже повністю відбудовано, а нагороди — у будь-якого жителя.");
                         markPlayerNotice(player.getUniqueId(), EpilogueTransition.NOTICE_RESTORED);
                     } else {
-                        player.sendMessage("§7Твій внесок збережено в §f/settlement rewards§7. Майстри фоново завершують останні споруди — дошка контрактів відкрита.");
+                        player.sendMessage("§7Нагороди — у будь-якого жителя.");
                     }
                     markPlayerNotice(player.getUniqueId(), EpilogueTransition.NOTICE_EPILOGUE);
                 } else if (restored && !notices.contains(EpilogueTransition.NOTICE_RESTORED)) {

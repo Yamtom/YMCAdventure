@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -56,17 +58,12 @@ public final class DeliveryManager {
         long nowUtc = now.getEpochSecond();
 
         // Перевірка cooldown
-        if (contract.cooldownHours() > 0) {
-            Long last = persistence.getLastCompletionTime(uuid, contract.id());
-            if (last != null) {
-                long readyAt = last + contract.cooldownHours() * 3600L;
-                if (nowUtc < readyAt) {
-                    long mins = Math.max(1, (readyAt - nowUtc + 59) / 60);
-                    return new DeliveryResult(false, "§eЦей контракт на перерві. Спробуй знову через ~" + mins + " хв.");
-                }
-            }
-        } else if (!contract.repeatable() && persistence.getLastCompletionTime(uuid, contract.id()) != null) {
+        long wait = secondsUntilReady(uuid, contract, nowUtc);
+        if (wait == Long.MAX_VALUE) {
             return new DeliveryResult(false, "§7Ти вже виконав це завдання.");
+        }
+        if (wait > 0) {
+            return new DeliveryResult(false, "§eПерерва ще ~" + duration(wait) + ".");
         }
 
         // Експедиція: спершу треба дістатися цілі
@@ -121,12 +118,40 @@ public final class DeliveryManager {
         return new DeliveryResult(true, "§a✦ Контракт «" + contract.titleUk() + "» виконано! Дякуємо за допомогу поселенню.");
     }
 
-    private String expeditionHint(Player player, ContractDef.Site site) {
+    /** 0 = можна здавати; {@code Long.MAX_VALUE} = разове й уже виконане. */
+    long secondsUntilReady(UUID uuid, ContractDef contract, long nowUtc) {
+        if (contract.cooldownHours() <= 0 && contract.repeatable()) return 0;
+        Long last = persistence.getLastCompletionTime(uuid, contract.id());
+        if (last == null) return 0;
+        if (contract.cooldownHours() <= 0) return Long.MAX_VALUE;
+        return Math.max(0, last + contract.cooldownHours() * 3600L - nowUtc);
+    }
+
+    static String duration(long seconds) {
+        long mins = Math.max(1, (seconds + 59) / 60);
+        return mins < 60 ? mins + " хв" : (mins + 59) / 60 + " год";
+    }
+
+    /** {@code null}, поки центр поселення невідомий. */
+    int[] expeditionTarget(Player player, ContractDef.Site site) {
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(settlementId).orElse(null);
-        if (set == null || set.centerX() == null || set.centerZ() == null) {
-            return "§eДорога туди ще невідома.";
-        }
-        int[] t = site.target(set.centerX(), set.centerZ(), player.getWorld().getWorldBorder().getSize());
+        if (set == null || set.centerX() == null || set.centerZ() == null) return null;
+        return site.target(set.centerX(), set.centerZ(), player.getWorld().getWorldBorder().getSize());
+    }
+
+    boolean expeditionReached(UUID uuid, ContractDef contract) {
+        return persistence.loadQuestProgress(uuid, contract.id())
+                .map(PersistenceManager.QuestProgressRecord::completed).orElse(false);
+    }
+
+    int huntProgress(UUID uuid, ContractDef contract) {
+        return persistence.loadQuestProgress(uuid, contract.id())
+                .map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
+    }
+
+    private String expeditionHint(Player player, ContractDef.Site site) {
+        int[] t = expeditionTarget(player, site);
+        if (t == null) return "§eДорога туди ще невідома.";
         return "§eВирушайте до точки §fX: " + t[0] + ", Z: " + t[1] + "§e, а потім повертайтеся.";
     }
 
@@ -204,6 +229,23 @@ public final class DeliveryManager {
         return target != null && mat == target;
     }
 
+    static Component name(ContractDef.Requirement req) {
+        String id = req.isTag() ? req.materialTag() : req.material();
+        if (CUSTOM_ITEMS.contains(id)) return Component.text(label(req), NamedTextColor.WHITE);
+        return switch (id) {
+            case "minecraft:logs" -> Component.text("колоди", NamedTextColor.WHITE);
+            case "minecraft:wool" -> Component.text("вовна", NamedTextColor.WHITE);
+            case "minecraft:planks" -> Component.text("дошки", NamedTextColor.WHITE);
+            default -> name(id, NamedTextColor.WHITE);
+        };
+    }
+
+    static Component name(String materialId, NamedTextColor color) {
+        Material material = Material.matchMaterial(materialId);
+        return material == null ? Component.text(materialId, color)
+                : Component.translatable(material.translationKey(), color);
+    }
+
     public static String label(ContractDef.Requirement req) {
         String id = req.isTag() ? req.materialTag() : req.material();
         if (INVOICE.equals(id)) return "накладна зі складу";
@@ -216,7 +258,7 @@ public final class DeliveryManager {
         return matchesRequirement(item.getType(), req);
     }
 
-    private int countMatching(PlayerInventory inv, ContractDef.Requirement req) {
+    int countMatching(PlayerInventory inv, ContractDef.Requirement req) {
         int total = 0;
         for (ItemStack item : inv.getStorageContents()) {
             if (item != null && matchesItem(item, req)) {

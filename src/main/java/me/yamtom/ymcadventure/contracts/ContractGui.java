@@ -6,6 +6,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -18,6 +21,9 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemFlag;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import me.yamtom.ymcadventure.core.PhaseManager;
 
 /**
@@ -33,7 +39,7 @@ public final class ContractGui implements Listener {
     private PhaseManager phaseManager;
     private final Map<UUID, Map<Integer, String>> openSlotMap = new HashMap<>();
 
-    private record BoardHolder(String npcRole) implements InventoryHolder {
+    private record BoardHolder(String npcRole, String phaseId) implements InventoryHolder {
         @Override
         public Inventory getInventory() {
             return null;
@@ -57,9 +63,16 @@ public final class ContractGui implements Listener {
             player.sendMessage("§7Зараз немає активних замовлень. Повернися пізніше!");
             return;
         }
-        Inventory inv = Bukkit.createInventory(new BoardHolder(npcFilter == null ? "all" : npcFilter), 54,
+        Inventory inv = Bukkit.createInventory(new BoardHolder(npcFilter == null ? "all" : npcFilter, currentPhaseId), 54,
                 LEGACY.deserialize("§8" + titleUk));
+        openSlotMap.put(player.getUniqueId(), fill(inv, player, available));
+        player.openInventory(inv);
+    }
+
+    private Map<Integer, String> fill(Inventory inv, Player player, List<ContractDef> available) {
+        inv.clear();
         Map<Integer, String> slotToContract = new HashMap<>();
+        long now = Instant.now().getEpochSecond();
 
         int slot = 10;
         for (ContractDef c : available) {
@@ -68,48 +81,71 @@ public final class ContractGui implements Listener {
             if (slot == 35 || slot == 36) slot = 37;
             if (slot >= 44) break;
 
-            Material icon = switch (c.category()) {
-                case "SUPPLY" -> Material.BREAD;
-                case "ADVENTURE" -> Material.IRON_SWORD;
-                default -> Material.OAK_LOG;
-            };
-            List<String> lore = new ArrayList<>();
-            lore.add("§7" + c.description());
-            lore.add("");
-            lore.add("§eВимоги:");
-            if (c.site() != null) {
-                lore.add("§f  • Дістатися місця: §e" + c.site().distance() + " блоків від поселення");
-                lore.add("§8  (натисніть, щоб дізнатися координати)");
-            }
-            if (c.nightOnly()) {
-                lore.add("§8  Зараховуються лише нічні сутички");
-            }
-            if (!c.mobs().isEmpty()) {
-                lore.add("§8  Цілі: " + String.join(", ", c.mobs()));
-            }
-            for (ContractDef.Requirement r : c.requirements()) {
-                if (r.isHunt()) {
-                    lore.add("§f  • Ворожі моби: §e" + r.huntHostiles());
-                } else {
-                    lore.add("§f  • " + DeliveryManager.label(r) + " ×" + r.amount());
-                }
-            }
-            if (!c.rewards().isEmpty()) {
-                lore.add("§aВинагорода:");
-                for (ContractDef.RewardItem rw : c.rewards()) {
-                    lore.add("§a  • " + rw.material().replace("minecraft:", "") + " ×" + rw.amount());
-                }
-            }
-            lore.add("");
-            lore.add("§6» Натисніть, щоб здати!");
-
-            inv.setItem(slot, RewardManager.namedItem(icon, "§6" + c.titleUk(), lore));
+            inv.setItem(slot, icon(player, c, now));
             slotToContract.put(slot, c.id());
             slot++;
         }
+        return slotToContract;
+    }
 
-        openSlotMap.put(player.getUniqueId(), slotToContract);
-        player.openInventory(inv);
+    /** Значок замовлення: лише «що маєш / що треба», нагорода й одна дія. */
+    private ItemStack icon(Player player, ContractDef c, long now) {
+        UUID uuid = player.getUniqueId();
+        long wait = deliveryManager.secondsUntilReady(uuid, c, now);
+        boolean ready = wait == 0;
+        List<Component> lore = new ArrayList<>();
+
+        if (c.site() != null) {
+            boolean reached = deliveryManager.expeditionReached(uuid, c);
+            int[] t = deliveryManager.expeditionTarget(player, c.site());
+            if (wait == 0) {
+                ready = reached;
+                lore.add(line(reached ? "§a✔ Місце знайдено" : t == null ? "§c✖ Дорога ще невідома"
+                        : "§c✖ Дійти: §fX " + t[0] + ", Z " + t[1]));
+            }
+        }
+        if (c.nightOnly()) lore.add(line("§7Лише вночі"));
+        if (!c.mobs().isEmpty()) {
+            Component targets = line("§7Цілі: ");
+            for (int i = 0; i < c.mobs().size(); i++) {
+                if (i > 0) targets = targets.append(line("§7, "));
+                targets = targets.append(Component.translatable("entity.minecraft." + c.mobs().get(i), NamedTextColor.GRAY));
+            }
+            lore.add(targets);
+        }
+        for (ContractDef.Requirement r : c.requirements()) {
+            int have = r.isHunt() ? deliveryManager.huntProgress(uuid, c)
+                    : deliveryManager.countMatching(player.getInventory(), r);
+            int need = r.isHunt() ? r.huntHostiles() : r.amount();
+            boolean enough = have >= need;
+            if (wait == 0) ready &= enough;
+            lore.add(line(enough ? "§a✔ " : "§c✖ ")
+                    .append(r.isHunt() ? line("§fВорожі моби") : DeliveryManager.name(r))
+                    .append(line(" §f" + Math.min(have, need) + "/" + need)));
+        }
+        for (ContractDef.RewardItem rw : c.rewards()) {
+            lore.add(line("§6+ " + rw.amount() + " ").append(DeliveryManager.name(rw.material(), NamedTextColor.GOLD)));
+        }
+        if (wait == Long.MAX_VALUE) lore.add(line("§7Виконано"));
+        else if (wait > 0) lore.add(line("§7⏳ ще " + DeliveryManager.duration(wait)));
+        else if (ready) lore.add(line("§a» Клацни"));
+
+        Material material = wait > 0 ? Material.CLOCK : switch (c.category()) {
+            case "SUPPLY" -> Material.BREAD;
+            case "ADVENTURE" -> Material.IRON_SWORD;
+            default -> Material.OAK_LOG;
+        };
+        ItemStack stack = RewardManager.namedItem(material, (ready ? "§a" : "§6") + c.titleUk(), null);
+        ItemMeta meta = stack.getItemMeta();
+        meta.lore(lore);
+        meta.setEnchantmentGlintOverride(ready);
+        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    private static Component line(String legacy) {
+        return LEGACY.deserialize(legacy).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
     }
 
     @EventHandler
@@ -132,8 +168,11 @@ public final class ContractGui implements Listener {
             player.playSound(player.getLocation(),
                     res.success() ? Sound.ENTITY_EXPERIENCE_ORB_PICKUP : Sound.BLOCK_NOTE_BLOCK_BASS, 0.6f,
                     res.success() ? 1.2f : 0.8f);
-            if (res.success()) {
-                player.closeInventory();
+            // Меню лишається відкритим: наступне замовлення — ще один клік
+            if (res.success() && event.getView().getTopInventory().getHolder() instanceof BoardHolder board) {
+                String filter = "all".equals(board.npcRole()) ? null : board.npcRole();
+                openSlotMap.put(player.getUniqueId(), fill(event.getView().getTopInventory(), player,
+                        contractManager.availableForPhase(phaseManager, board.phaseId(), filter)));
             }
         });
     }
