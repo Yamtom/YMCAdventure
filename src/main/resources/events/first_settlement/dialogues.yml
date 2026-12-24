@@ -44,7 +44,7 @@ npcs:
     title_role: "Будівництво"
     unlocked_phase: reclamation
     building: house_north
-    offset: [4.5, 1.0, 6.5]
+    offset: [4.5, 1.0, 4.5]
     lines:
       need_stone:
         - "Лісу тепер вистачає, але без каменю ми не відновимо фундамент."

@@ -103,7 +103,9 @@ public final class NPCManager implements Listener {
             Villager existing = findTrackedEntity(world, profile.role(), dbRecords.get(profile.role()));
             if (existing != null && existing.isValid() && !existing.isDead()) {
                 activeEntities.put(profile.role(), existing.getUniqueId());
-                if (existing.getLocation().distanceSquared(anchor) > LEASH_DISTANCE_SQ) {
+                // Друга умова знімає з даху того, хто опинився там під час будівництва
+                if (existing.getLocation().distanceSquared(anchor) > LEASH_DISTANCE_SQ
+                        || existing.getLocation().getY() > anchor.getY() + 2.0) {
                     existing.teleport(anchor);
                 }
                 continue;
@@ -145,11 +147,13 @@ public final class NPCManager implements Listener {
         int baseZ = settlement.centerZ() + (plot != null ? plot.dz() : 0);
         double x = baseX + offsetX;
         double z = baseZ + offsetZ;
-        // У зведеній споруді стаємо на підлогу, а не на дах (пошук ґрунту зверху знайшов би дах)
-        PersistenceManager.ConstructionRecord built = all.stream()
-                .filter(c -> buildingId.equals(c.projectId()) && (camping || c.stageIndex() >= 2))
+        // Якщо на ділянці вже щось стоїть (руїна, риштування, недобудова), стаємо на підлогу:
+        // пошук ґрунту зверху знайшов би дах
+        PersistenceManager.ConstructionRecord placed = all.stream()
+                .filter(c -> buildingId.equals(c.projectId())
+                        && (camping || (plot != null && plot.ruinOnStart()) || c.stageIndex() > 0 || c.targetStage() > 0))
                 .findFirst().orElse(null);
-        if (built != null) return new Location(world, x, built.originY() + 1.0, z);
+        if (placed != null) return new Location(world, x, placed.originY() + 1.0, z);
         int groundY = SettlementLocator.groundY(world, (int) Math.floor(x), (int) Math.floor(z));
         double y = Math.max(settlement.centerY(), groundY + 1.0);
         return new Location(world, x, y, z);
