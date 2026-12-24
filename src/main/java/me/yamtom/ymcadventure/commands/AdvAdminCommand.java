@@ -153,9 +153,12 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                             + "/advadmin settlement setcenter " + x + " " + z + " force");
                     return;
                 }
-                world.getChunkAtAsync(x >> 4, z >> 4).thenRun(() ->
-                        Bukkit.getScheduler().runTask(module.plugin(), () -> {
-                            if (!module.plugin().isEnabled()) return;
+                SettlementLocator.finishChunkLoad(SettlementLocator.requestChunk(world, x >> 4, z >> 4),
+                        SettlementLocator.onMainThread(module.plugin()), error -> {
+                            if (error != null) {
+                                sender.sendMessage("§cНе вдалося завантажити ділянку. Спробуйте пізніше.");
+                                return;
+                            }
                             int y = SettlementLocator.groundY(world, x, z);
                             if (force) {
                                 module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
@@ -165,6 +168,10 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                             }
                             sender.sendMessage("§7Перевіряю ділянку (" + x + ", " + y + ", " + z + ")...");
                             module.locator().findConflictAsync(module.plugin(), world, x, y, z, conflict -> {
+                                if (conflict.filter(SettlementLocator.CHUNK_LOAD_FAILED::equals).isPresent()) {
+                                    sender.sendMessage("§cНе вдалося перевірити чанки ділянки. Спробуйте пізніше.");
+                                    return;
+                                }
                                 if (conflict.isPresent()) {
                                     sender.sendMessage("§cТут є сліди гравців — " + conflict.get());
                                     sender.sendMessage("§eЯкщо це безпечно перезаписати: /advadmin settlement setcenter " + x + " " + z + " force");
@@ -174,7 +181,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                                 module.refreshRuntimeCache();
                                 sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
                             });
-                        }));
+                        });
             } catch (NumberFormatException e) {
                 sender.sendMessage("§cКоординати мають бути цілими числами.");
             }

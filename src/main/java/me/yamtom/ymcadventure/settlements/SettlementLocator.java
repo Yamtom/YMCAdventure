@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
@@ -31,6 +34,29 @@ import me.yamtom.ymcadventure.hooks.CoreProtectHook;
  * Підтримує асинхронне підвантаження чанків і радіусний CoreProtect-запит без блокування основного тіку.
  */
 public final class SettlementLocator {
+    public static final String CHUNK_LOAD_FAILED = "не вдалося завантажити чанки ділянки";
+
+    public static CompletableFuture<Chunk> requestChunk(World world, int x, int z) {
+        try {
+            return world.getChunkAtAsync(x, z).thenApply(java.util.Objects::requireNonNull);
+        } catch (RuntimeException error) {
+            return CompletableFuture.failedFuture(error);
+        }
+    }
+
+    public static void finishChunkLoad(CompletableFuture<?> future, Executor mainThread, Consumer<Throwable> completed) {
+        future.copy().orTimeout(30, TimeUnit.SECONDS).whenComplete((ignored, failure) ->
+                mainThread.execute(() -> completed.accept(failure)));
+    }
+
+    public static Executor onMainThread(JavaPlugin plugin) {
+        return task -> {
+            if (plugin.isEnabled()) Bukkit.getScheduler().runTask(plugin, () -> {
+                if (plugin.isEnabled()) task.run();
+            });
+        };
+    }
+
 
     private static final Set<String> CANOPY_EXACT = Set.of(
             "mangrove_roots", "muddy_mangrove_roots", "bamboo", "bamboo_sapling",
@@ -118,11 +144,19 @@ public final class SettlementLocator {
 
     /** Асинхронний пошук найкращої рівної точки без слідів гравців (не блокує Paper Watchdog). */
     public void locateBestCenterAsync(JavaPlugin plugin, World world, Consumer<int[]> callback) {
+        locateBestCenterAsync(plugin, world, callback, () -> callback.accept(null));
+    }
+
+    public void locateBestCenterAsync(JavaPlugin plugin, World world, Consumer<int[]> callback, Runnable onTemporaryFailure) {
+        AtomicBoolean incomplete = new AtomicBoolean();
         List<int[]> points = candidatePoints(world);
         List<int[]> scored = new ArrayList<>(); // {score, cx, cz}
-        scorePointRecursive(plugin, world, points, 0, scored, () -> {
+        scorePointRecursive(plugin, world, points, 0, scored, incomplete, () -> {
             scored.sort(Comparator.comparingInt(c -> c[0]));
-            verifyCandidateRecursive(plugin, world, scored, 0, callback);
+            verifyCandidateRecursive(plugin, world, scored, 0, incomplete, candidate -> {
+                if (candidate == null && incomplete.get()) onTemporaryFailure.run();
+                else callback.accept(candidate);
+            });
         });
     }
 
@@ -132,6 +166,7 @@ public final class SettlementLocator {
             List<int[]> points,
             int index,
             List<int[]> scored,
+            AtomicBoolean incomplete,
             Runnable onDone
     ) {
         if (!plugin.isEnabled()) return;
@@ -169,7 +204,10 @@ public final class SettlementLocator {
             }
             // Відпускаємо тік перед наступною точкою
             Bukkit.getScheduler().runTask(plugin, () ->
-                    scorePointRecursive(plugin, world, points, index + 1, scored, onDone));
+                    scorePointRecursive(plugin, world, points, index + 1, scored, incomplete, onDone));
+        }, () -> {
+            incomplete.set(true);
+            scorePointRecursive(plugin, world, points, index + 1, scored, incomplete, onDone);
         });
     }
 
@@ -178,6 +216,7 @@ public final class SettlementLocator {
             World world,
             List<int[]> scored,
             int index,
+            AtomicBoolean incomplete,
             Consumer<int[]> callback
     ) {
         if (!plugin.isEnabled()) return;
@@ -187,18 +226,23 @@ public final class SettlementLocator {
         }
         int cx = scored.get(index)[1];
         int cz = scored.get(index)[2];
-        world.getChunkAtAsync(cx >> 4, cz >> 4).thenRun(() ->
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    if (!plugin.isEnabled()) return;
-                    int cy = groundY(world, cx, cz);
-                    findConflictAsync(plugin, world, cx, cy, cz, conflict -> {
-                        if (conflict.isEmpty()) {
-                            callback.accept(new int[]{cx, cy, cz});
-                        } else {
-                            verifyCandidateRecursive(plugin, world, scored, index + 1, callback);
-                        }
-                    });
-                }));
+        finishChunkLoad(requestChunk(world, cx >> 4, cz >> 4), onMainThread(plugin), error -> {
+            if (error != null) {
+                incomplete.set(true);
+                logger.warning("[SettlementLocator] Пропускаю ділянку " + cx + ", " + cz + ": " + error);
+                verifyCandidateRecursive(plugin, world, scored, index + 1, incomplete, callback);
+                return;
+            }
+            int cy = groundY(world, cx, cz);
+            findConflictAsync(plugin, world, cx, cy, cz, conflict -> {
+                if (conflict.isEmpty()) {
+                    callback.accept(new int[]{cx, cy, cz});
+                } else {
+                    if (CHUNK_LOAD_FAILED.equals(conflict.get())) incomplete.set(true);
+                    verifyCandidateRecursive(plugin, world, scored, index + 1, incomplete, callback);
+                }
+            });
+        });
     }
 
     /** Синхронний варіант (залишено для сумісності/утиліт; уникайте виклику на великому негенерованому світі). */
@@ -320,10 +364,10 @@ public final class SettlementLocator {
                     if (plugin.isEnabled()) callback.accept(cpConflict);
                 });
             });
-        });
+        }, () -> callback.accept(Optional.of(CHUNK_LOAD_FAILED)));
     }
 
-    private void loadChunksAsync(JavaPlugin plugin, World world, Set<Long> chunkKeys, Runnable onMain) {
+    private void loadChunksAsync(JavaPlugin plugin, World world, Set<Long> chunkKeys, Runnable onMain, Runnable onFailure) {
         if (chunkKeys.isEmpty()) {
             onMain.run();
             return;
@@ -332,15 +376,16 @@ public final class SettlementLocator {
         for (long key : chunkKeys) {
             int chX = (int) (key >> 32);
             int chZ = (int) key;
-            futures.add(world.getChunkAtAsync(chX, chZ));
+            futures.add(requestChunk(world, chX, chZ));
         }
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                .whenComplete((ignored, err) -> {
-                    if (!plugin.isEnabled()) return;
-                    Bukkit.getScheduler().runTask(plugin, () -> {
-                        if (plugin.isEnabled()) onMain.run();
-                    });
-                });
+        finishChunkLoad(CompletableFuture.allOf(futures.toArray(CompletableFuture<?>[]::new)), onMainThread(plugin), error -> {
+            if (error == null) {
+                onMain.run();
+            } else {
+                logger.warning("[SettlementLocator] " + CHUNK_LOAD_FAILED + ": " + error);
+                onFailure.run();
+            }
+        });
     }
 
     private static long chunkKey(int chX, int chZ) {
