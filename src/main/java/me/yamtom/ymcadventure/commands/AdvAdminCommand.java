@@ -115,7 +115,15 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (args.length < 2) {
-            sender.sendMessage("§e/advadmin settlement <locate|setcenter [x z]>");
+            sender.sendMessage("§e/advadmin settlement <locate|setcenter <x> <z> [force]|fix-foundations>");
+            return;
+        }
+        if ("fix-foundations".equalsIgnoreCase(args[1])) {
+            List<String> lines = module.locator().fixFoundations(world, SettlementState.DEFAULT_SETTLEMENT_ID, Instant.now());
+            sender.sendMessage("§6=== Фундаменти форпосту (" + lines.size() + ") ===");
+            for (String line : lines) {
+                sender.sendMessage("§7• §f" + line);
+            }
             return;
         }
         if ("locate".equalsIgnoreCase(args[1])) {
@@ -166,7 +174,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage("§cКоординати мають бути цілими числами.");
             }
         } else {
-            sender.sendMessage("§e/advadmin settlement <locate|setcenter <x> <z> [force]>");
+            sender.sendMessage("§e/advadmin settlement <locate|setcenter <x> <z> [force]|fix-foundations>");
         }
     }
 
@@ -223,7 +231,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase()) {
-                case "settlement" -> List.of("locate", "setcenter");
+                case "settlement" -> List.of("locate", "setcenter", "fix-foundations");
                 case "construction" -> List.of("list", "force-step", "resume");
                 case "event" -> List.of("start", "pause", "reset-timer");
                 default -> List.of();

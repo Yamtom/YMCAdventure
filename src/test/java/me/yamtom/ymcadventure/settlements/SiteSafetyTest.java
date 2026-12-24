@@ -3,6 +3,7 @@ package me.yamtom.ymcadventure.settlements;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import org.bukkit.Material;
 import org.junit.jupiter.api.Test;
 import me.yamtom.ymcadventure.contracts.ContractDef;
 
@@ -39,5 +40,25 @@ class SiteSafetyTest {
                 "sand", "water", "cobblestone", "deepslate", "moss_block", "mud")) {
             assertFalse(SettlementLocator.isCanopyOrFoliage(s), s);
         }
+    }
+
+    @Test
+    void foundationMaterialMatchesFloorAndStage() {
+        assertEquals(Material.DIRT, ConstructionQueue.foundationMaterial("minecraft:coarse_dirt", 0, 0, 76, 0, 1));
+        assertEquals(Material.DIRT, ConstructionQueue.foundationMaterial("minecraft:dirt_path", 1, 0, 75, 0, 2));
+        assertEquals(Material.COBBLESTONE, ConstructionQueue.foundationMaterial("minecraft:coarse_dirt", 0, 0, 74, 0, 3));
+        assertEquals(Material.COBBLESTONE, ConstructionQueue.foundationMaterial("minecraft:stone_bricks", 2, 1, 76, 2, 1));
+        Material m0 = ConstructionQueue.foundationMaterial("minecraft:mossy_cobblestone", 0, 0, 0, 0, 1);
+        Material m1 = ConstructionQueue.foundationMaterial("minecraft:mossy_cobblestone", 0, 1, 0, 0, 1);
+        assertEquals(Material.MOSSY_COBBLESTONE, m0);
+        assertEquals(Material.COBBLESTONE, m1);
+    }
+
+    @Test
+    void medianHeightTracksSlopeWithinBounds() {
+        assertEquals(76, SettlementLocator.medianHeight(new int[]{75, 75, 76, 77, 78}, 79));
+        assertEquals(74, SettlementLocator.medianHeight(new int[]{60, 62, 65, 66, 68}, 79));
+        assertEquals(84, SettlementLocator.medianHeight(new int[]{90, 91, 92}, 79));
+        assertEquals(79, SettlementLocator.medianHeight(new int[]{}, 79));
     }
 }

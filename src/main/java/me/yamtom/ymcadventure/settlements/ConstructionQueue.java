@@ -36,6 +36,66 @@ import me.yamtom.ymcadventure.core.ResourceEconomy;
 public final class ConstructionQueue {
 
     public static final String[] STAGE_NAMES = {"00_ruin", "01_prep", "02_building", "03_complete"};
+    public static final int MAX_FOUNDATION_DEPTH = 12;
+
+    public record FoundationResult(int blocksFilled, int maxDepth) {}
+
+    private static final java.util.Set<String> SOIL_FLOOR_KEYS = java.util.Set.of(
+            "coarse_dirt", "dirt", "dirt_path", "farmland", "water",
+            "grass_block", "podzol", "rooted_dirt", "mud"
+    );
+
+    /**
+     * Визначає матеріал підмурку (фундаменту) під підлогою {@code y = 0} залежно від типу підлоги та стадії.
+     */
+    public static Material foundationMaterial(String floorKey, int stageIndex, int wx, int y, int wz, int depth) {
+        String key = floorKey == null ? "" : floorKey;
+        int bracket = key.indexOf('[');
+        if (bracket != -1) key = key.substring(0, bracket);
+        if (key.startsWith("minecraft:")) key = key.substring("minecraft:".length());
+        if (SOIL_FLOOR_KEYS.contains(key)) {
+            return depth <= 2 ? Material.DIRT : Material.COBBLESTONE;
+        }
+        if (stageIndex <= 0) {
+            return Math.floorMod(wx * 31 + wz * 17 + y * 13, 2) == 0
+                    ? Material.MOSSY_COBBLESTONE
+                    : Material.COBBLESTONE;
+        }
+        return Material.COBBLESTONE;
+    }
+
+    /**
+     * Заповнює порожнини під несучими блоками {@code y = 0} до першого твердого ґрунту
+     * (пропускаючи листя, стовбури та рослинність), не глибше за {@link #MAX_FOUNDATION_DEPTH}.
+     */
+    public FoundationResult buildFoundation(
+            World world,
+            NbtStructureLoader.StructureData data,
+            int ox, int oy, int oz,
+            int rotation, int stageIndex
+    ) {
+        int filled = 0;
+        int maxDepth = 0;
+        int minY = Math.max(world.getMinHeight(), oy - MAX_FOUNDATION_DEPTH);
+        for (NbtStructureLoader.PlacedBlock pb : data.blocks()) {
+            if (pb.y() != 0 || "minecraft:air".equals(pb.baseMaterialKey())) continue;
+            int[] rot = NbtStructureLoader.rotatePos(pb.x(), pb.z(), data.sizeX(), data.sizeZ(), rotation);
+            int wx = ox + rot[0];
+            int wz = oz + rot[1];
+            for (int y = oy - 1; y >= minY; y--) {
+                Block b = world.getBlockAt(wx, y, wz);
+                Material t = b.getType();
+                if (t.isSolid() && !SettlementLocator.isCanopyOrFoliage(t.getKey().getKey())) {
+                    break;
+                }
+                int depth = oy - y;
+                b.setType(foundationMaterial(pb.baseMaterialKey(), stageIndex, wx, y, wz, depth), false);
+                filled++;
+                if (depth > maxDepth) maxDepth = depth;
+            }
+        }
+        return new FoundationResult(filled, maxDepth);
+    }
 
     private final JavaPlugin plugin;
     private EventConfig config;
@@ -194,6 +254,7 @@ public final class ConstructionQueue {
                 Block block = world.getBlockAt(originX + rot[0], originY + pb.y(), originZ + rot[1]);
                 block.setBlockData(Bukkit.createBlockData(pb.blockState()), false);
             }
+            buildFoundation(world, data, originX, originY, originZ, rotation, stageIndex);
             saveSnapshot(world, projectId, originX, originY, originZ, data.sizeX(), data.sizeY(), data.sizeZ(), now);
         } catch (Exception e) {
             logger.log(Level.SEVERE, "[ConstructionQueue] Помилка початкової вставки " + structureType, e);
@@ -312,6 +373,10 @@ public final class ConstructionQueue {
                 activeBatches.put(rec.projectId(), batch);
             }
             int cursor = batch.cursor();
+            if (cursor == 0) {
+                NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
+                buildFoundation(world, data, rec.originX(), rec.originY(), rec.originZ(), rec.rotation(), rec.targetStage());
+            }
             int end = Math.min(batch.orderedBlocks().size(), cursor + config.blocksPerTick());
             for (int i = cursor; i < end; i++) {
                 NbtStructureLoader.PlacedBlock pb = batch.orderedBlocks().get(i);
@@ -323,6 +388,7 @@ public final class ConstructionQueue {
             if (end >= batch.orderedBlocks().size()) {
                 activeBatches.remove(rec.projectId());
                 NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
+                buildFoundation(world, data, rec.originX(), rec.originY(), rec.originZ(), rec.rotation(), rec.targetStage());
                 saveSnapshot(world, rec.projectId(), rec.originX(), rec.originY(), rec.originZ(),
                         data.sizeX(), data.sizeY(), data.sizeZ(), now);
                 persistence.saveConstruction(new PersistenceManager.ConstructionRecord(

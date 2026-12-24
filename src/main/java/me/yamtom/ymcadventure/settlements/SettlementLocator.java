@@ -3,6 +3,7 @@ package me.yamtom.ymcadventure.settlements;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -246,7 +247,7 @@ public final class SettlementLocator {
             int side = Math.max(data.sizeX(), data.sizeZ());
             int ox = cx + plot.dx();
             int oz = cz + plot.dz();
-            int oy = plotY(world, cy, ox, oz);
+            int oy = plotY(world, cy, ox, oz, data.sizeX(), data.sizeZ());
             for (int x = ox - PLOT_MARGIN; x < ox + side + PLOT_MARGIN; x++) {
                 for (int z = oz - PLOT_MARGIN; z < oz + side + PLOT_MARGIN; z++) {
                     int surface = world.getHighestBlockYAt(x, z);
@@ -346,8 +347,74 @@ public final class SettlementLocator {
         return (((long) chX) << 32) | (chZ & 0xFFFFFFFFL);
     }
 
-    private static int plotY(World world, int cy, int ox, int oz) {
-        return Math.max(cy - 2, Math.min(cy + 3, groundY(world, ox + 3, oz + 3)));
+    /**
+     * Обчислює медіанну висоту рельєфу ділянки, затиснуту в межах {@code [centerY - 5, centerY + 5]}.
+     */
+    public static int medianHeight(int[] heights, int centerY) {
+        if (heights == null || heights.length == 0) return centerY;
+        int[] copy = Arrays.copyOf(heights, heights.length);
+        Arrays.sort(copy);
+        int med = copy[copy.length / 2];
+        return Math.max(centerY - 5, Math.min(centerY + 5, med));
+    }
+
+    private static int plotY(World world, int cy, int ox, int oz, int sizeX, int sizeZ) {
+        int minX = sizeX > 2 ? ox + 1 : ox;
+        int maxX = sizeX > 2 ? ox + sizeX - 2 : ox + Math.max(0, sizeX - 1);
+        int minZ = sizeZ > 2 ? oz + 1 : oz;
+        int maxZ = sizeZ > 2 ? oz + sizeZ - 2 : oz + Math.max(0, sizeZ - 1);
+        int count = (maxX - minX + 1) * (maxZ - minZ + 1);
+        int[] samples = new int[count];
+        int i = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                samples[i++] = groundY(world, x, z);
+            }
+        }
+        return medianHeight(samples, cy);
+    }
+
+    /**
+     * Підводить фундамент під усі вже розміщені споруди поселення та перераховує {@code originY}
+     * для ще порожніх резервних ділянок за медіаною реального рельєфу.
+     */
+    public List<String> fixFoundations(World world, String settlementId, Instant now) {
+        List<String> report = new ArrayList<>();
+        Optional<PersistenceManager.SettlementRecord> setOpt = persistence.loadSettlement(settlementId);
+        if (setOpt.isEmpty() || setOpt.get().centerY() == null) {
+            report.add("Поселення '" + settlementId + "' ще не ініціалізовано.");
+            return report;
+        }
+        int centerY = setOpt.get().centerY();
+        List<PersistenceManager.ConstructionRecord> all = persistence.loadAllConstructions(settlementId);
+        for (PersistenceManager.ConstructionRecord rec : all) {
+            try {
+                NbtStructureLoader.StructureData data = queue.loadStructure(rec.structureType(), rec.stageIndex());
+                SettlementState.PlotDef plot = SettlementState.BY_ID.get(rec.projectId());
+                boolean placed = (plot != null && plot.ruinOnStart()) || rec.stageIndex() > 0;
+                if (placed) {
+                    ConstructionQueue.FoundationResult res = queue.buildFoundation(
+                            world, data, rec.originX(), rec.originY(), rec.originZ(), rec.rotation(), rec.stageIndex());
+                    report.add(rec.projectId() + " (" + rec.originX() + ", " + rec.originY() + ", " + rec.originZ()
+                            + "): заповнено " + res.blocksFilled() + " бл., макс. глибина " + res.maxDepth());
+                } else {
+                    int newY = plotY(world, centerY, rec.originX(), rec.originZ(), data.sizeX(), data.sizeZ());
+                    if (newY != rec.originY()) {
+                        persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
+                                rec.projectId(), rec.settlementId(), rec.structureType(),
+                                rec.originX(), newY, rec.originZ(), rec.rotation(),
+                                rec.stageIndex(), rec.targetStage(), rec.state(),
+                                rec.nextTransitionUtc(), rec.stepCursor(), rec.failedAttempts(), rec.lastError()
+                        ));
+                        queue.snapshotPlot(world, rec.projectId(), rec.structureType(), rec.originX(), newY, rec.originZ(), now);
+                    }
+                    report.add(rec.projectId() + " [резерв]: Y=" + rec.originY() + " -> " + newY);
+                }
+            } catch (IOException e) {
+                report.add(rec.projectId() + ": ПОМИЛКА — " + e.getMessage());
+            }
+        }
+        return report;
     }
 
     /**
@@ -360,7 +427,16 @@ public final class SettlementLocator {
         for (SettlementState.PlotDef plot : SettlementState.GENERAL_PLAN) {
             int ox = cx + plot.dx();
             int oz = cz + plot.dz();
-            int oy = plotY(world, cy, ox, oz);
+            int sx = 9;
+            int sz = 9;
+            try {
+                NbtStructureLoader.StructureData data = queue.loadStructure(plot.structureType(), 0);
+                sx = data.sizeX();
+                sz = data.sizeZ();
+            } catch (IOException ignored) {
+                // fallback 9x9
+            }
+            int oy = plotY(world, cy, ox, oz, sx, sz);
 
             if (plot.ruinOnStart()) {
                 queue.placeImmediate(world, plot.id(), plot.structureType(), ox, oy, oz, plot.rotation(), 0, now);
