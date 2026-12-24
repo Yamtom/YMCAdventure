@@ -1,5 +1,5 @@
 # ==============================================================================
-#  23 контракти: постачання, відновлення та пригоди (полювання, локальні події, експедиції)
+#  25 контрактів: постачання, відновлення та пригоди (полювання, локальні події, експедиції)
 #  + 3 сюжетні мініквести (echoes_of_outpost, forgotten_history, missing_supplies)
 #  Категорія визначає внесок у ресурсне сховище та прихований прогрес стадій.
 # ==============================================================================
@@ -47,6 +47,46 @@ contracts:
       progress: { first_hearth: 5 }
     repeatable: true
     cooldown_hours: 16
+
+  - id: wool_for_shelter
+    title: "Wool for Shelter"
+    title_uk: "Вовна для прихистку"
+    category: SUPPLY
+    phase: first_hearth
+    npc: quartermaster
+    type: SUPPLY
+    description: "Окрема мала поставка вовни для теплих підстилок."
+    requirements:
+      - material_tag: minecraft:wool
+        amount: 8
+    reward:
+      - material: minecraft:emerald
+        amount: 1
+    settlement_effect:
+      storage: { wool: 8 }
+      progress: { first_hearth: 1 }
+    repeatable: true
+    cooldown_hours: 2
+
+  - id: fuel_for_shelter
+    title: "Fuel for Shelter"
+    title_uk: "Паливо для вогнища"
+    category: SUPPLY
+    phase: first_hearth
+    npc: quartermaster
+    type: SUPPLY
+    description: "Окрема мала поставка вугілля для вогнища."
+    requirements:
+      - material: minecraft:coal
+        amount: 8
+    reward:
+      - material: minecraft:emerald
+        amount: 1
+    settlement_effect:
+      storage: { coal: 8 }
+      progress: { first_hearth: 1 }
+    repeatable: true
+    cooldown_hours: 2
 
   - id: bread_for_settlers
     title: "Bread for the Settlers"

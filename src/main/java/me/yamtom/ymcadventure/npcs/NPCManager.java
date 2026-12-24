@@ -78,6 +78,11 @@ public final class NPCManager implements Listener {
         this.phaseManager = phaseManager;
     }
 
+    /** Перевіряє, чи потрібно повернути NPC на робочу точку (дистанція або дах/яма). */
+    static boolean needsLeashTeleport(double distanceSq, double currentY, double anchorY) {
+        return distanceSq > LEASH_DISTANCE_SQ || Math.abs(currentY - anchorY) > 2.0;
+    }
+
     public void ensureUnlockedSpawned(World world, String currentPhaseId, boolean discovered) {
         if (world == null || !discovered) return;
         PersistenceManager.SettlementRecord settlement = persistence.loadSettlement(settlementId).orElse(null);
@@ -90,12 +95,12 @@ public final class NPCManager implements Listener {
             dbRecords.put(rec.role(), rec);
         }
 
+        List<PersistenceManager.ConstructionRecord> constructions = persistence.loadAllConstructions(settlementId);
         for (DialogueManager.NpcProfile profile : dialogueManager.allProfiles().values()) {
             if (!phaseManager.isPhaseUnlocked(currentPhaseId, profile.unlockedPhase())) {
                 continue;
             }
-            Location anchor = resolveAnchor(world, settlement, profile,
-                    persistence.loadAllConstructions(settlementId));
+            Location anchor = resolveAnchor(world, settlement, profile, constructions);
             if (!world.isChunkLoaded(anchor.getBlockX() >> 4, anchor.getBlockZ() >> 4)) {
                 continue;
             }
@@ -103,9 +108,9 @@ public final class NPCManager implements Listener {
             Villager existing = findTrackedEntity(world, profile.role(), dbRecords.get(profile.role()));
             if (existing != null && existing.isValid() && !existing.isDead()) {
                 activeEntities.put(profile.role(), existing.getUniqueId());
-                // Друга умова знімає з даху того, хто опинився там під час будівництва
-                if (existing.getLocation().distanceSquared(anchor) > LEASH_DISTANCE_SQ
-                        || existing.getLocation().getY() > anchor.getY() + 2.0) {
+                // Друга умова знімає з даху або витягує з ями/криниці
+                if (needsLeashTeleport(existing.getLocation().distanceSquared(anchor),
+                        existing.getLocation().getY(), anchor.getY())) {
                     existing.teleport(anchor);
                 }
                 continue;

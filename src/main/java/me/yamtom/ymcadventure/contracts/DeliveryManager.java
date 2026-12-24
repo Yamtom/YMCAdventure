@@ -16,6 +16,8 @@ import org.bukkit.Tag;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.ItemMeta;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.core.ResourceEconomy;
@@ -92,9 +94,12 @@ public final class DeliveryManager {
             for (ContractDef.Requirement req : contract.requirements()) {
                 int have = countMatching(inv, req);
                 if (have < req.amount()) {
+                    String hint = (!INVOICE.equals(req.material()) && countByMaterial(inv, req) > have)
+                            ? " §8(зачаровані, пошкоджені й квестові речі не приймаються)"
+                            : "";
                     return new DeliveryResult(false,
                             "§cБракує предметів: §f" + label(req)
-                                    + " §7(" + have + " / " + req.amount() + ")");
+                                    + " §7(" + have + " / " + req.amount() + ")" + hint);
                 }
             }
             // Вилучаємо предмети
@@ -152,7 +157,7 @@ public final class DeliveryManager {
     private String expeditionHint(Player player, ContractDef.Site site) {
         int[] t = expeditionTarget(player, site);
         if (t == null) return "§eДорога туди ще невідома.";
-        return "§eВирушайте до точки §fX: " + t[0] + ", Z: " + t[1] + "§e, а потім повертайтеся.";
+        return "§eВирушайте до точки §fX: " + t[0] + ", Z: " + t[1] + "§e. На місці клацніть табличку; повторно — з папером.";
     }
 
     /** @return {@code true}, якщо точку досягнуто вперше в цьому циклі контракту */
@@ -253,15 +258,47 @@ public final class DeliveryManager {
         return id.replace("minecraft:", "");
     }
 
+    /** Чиста перевірка метаданих предмета (без Paper Runtime, для unit-тестів). */
+    public static boolean isPlainMeta(boolean hasEnchants, boolean hasDisplayName, boolean hasLore,
+                                      boolean hasPdcKeys, boolean hasDamage) {
+        return !hasEnchants && !hasDisplayName && !hasLore && !hasPdcKeys && !hasDamage;
+    }
+
+    /** Дозволяє здавати лише звичайні, непошкоджені, незачаровані та неквестові предмети. */
+    public static boolean isPlainItem(ItemStack item) {
+        if (item == null || item.getType().isAir()) return false;
+        if (!item.hasItemMeta()) return true;
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return true;
+        boolean damaged = meta instanceof Damageable d && d.hasDamage();
+        return isPlainMeta(
+                meta.hasEnchants(),
+                meta.hasDisplayName(),
+                meta.hasLore(),
+                !meta.getPersistentDataContainer().getKeys().isEmpty(),
+                damaged
+        );
+    }
+
     private static boolean matchesItem(ItemStack item, ContractDef.Requirement req) {
         if (INVOICE.equals(req.material())) return RewardManager.isInvoice(item);
-        return matchesRequirement(item.getType(), req);
+        return isPlainItem(item) && matchesRequirement(item.getType(), req);
     }
 
     int countMatching(PlayerInventory inv, ContractDef.Requirement req) {
         int total = 0;
         for (ItemStack item : inv.getStorageContents()) {
             if (item != null && matchesItem(item, req)) {
+                total += item.getAmount();
+            }
+        }
+        return total;
+    }
+
+    private int countByMaterial(PlayerInventory inv, ContractDef.Requirement req) {
+        int total = 0;
+        for (ItemStack item : inv.getStorageContents()) {
+            if (item != null && matchesRequirement(item.getType(), req)) {
                 total += item.getAmount();
             }
         }

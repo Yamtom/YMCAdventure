@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import java.util.function.Function;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -19,6 +20,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemFlag;
@@ -37,6 +39,8 @@ public final class ContractGui implements Listener {
     private ContractManager contractManager;
     private final DeliveryManager deliveryManager;
     private PhaseManager phaseManager;
+    private final Function<String, List<String>> resourceStatus;
+    private final Function<String, List<String>> constructionStatus;
     private final Map<UUID, Map<Integer, String>> openSlotMap = new HashMap<>();
 
     private record BoardHolder(String npcRole, String phaseId) implements InventoryHolder {
@@ -46,7 +50,10 @@ public final class ContractGui implements Listener {
         }
     }
 
-    public ContractGui(ContractManager contractManager, DeliveryManager deliveryManager, PhaseManager phaseManager) {
+    public ContractGui(ContractManager contractManager, DeliveryManager deliveryManager, PhaseManager phaseManager,
+                       Function<String, List<String>> resourceStatus, Function<String, List<String>> constructionStatus) {
+        this.constructionStatus = constructionStatus;
+        this.resourceStatus = resourceStatus;
         this.contractManager = contractManager;
         this.deliveryManager = deliveryManager;
         this.phaseManager = phaseManager;
@@ -65,14 +72,27 @@ public final class ContractGui implements Listener {
         }
         Inventory inv = Bukkit.createInventory(new BoardHolder(npcFilter == null ? "all" : npcFilter, currentPhaseId), 54,
                 LEGACY.deserialize("§8" + titleUk));
-        openSlotMap.put(player.getUniqueId(), fill(inv, player, available));
+        Map<Integer, String> slots = fill(inv, player, available, currentPhaseId);
+        // Запис після відкриття: закриття попередньої дошки інакше стер би його
         player.openInventory(inv);
+        openSlotMap.put(player.getUniqueId(), slots);
     }
 
-    private Map<Integer, String> fill(Inventory inv, Player player, List<ContractDef> available) {
+    private Map<Integer, String> fill(Inventory inv, Player player, List<ContractDef> available,
+                                       String currentPhaseId) {
         inv.clear();
         Map<Integer, String> slotToContract = new HashMap<>();
         long now = Instant.now().getEpochSecond();
+
+        if (!phaseManager.epiloguePhase().id().equals(currentPhaseId)) {
+            inv.setItem(4, RewardManager.namedItem(Material.PAPER, "§eПотреби поселення",
+                    resourceStatus.apply(currentPhaseId)));
+        }
+
+        List<String> projects = constructionStatus.apply(currentPhaseId);
+        if (!projects.isEmpty()) {
+            inv.setItem(5, RewardManager.namedItem(Material.OAK_SIGN, "§eСтан будівництва", projects));
+        }
 
         int slot = 10;
         for (ContractDef c : available) {
@@ -102,6 +122,7 @@ public final class ContractGui implements Listener {
                 ready = reached;
                 lore.add(line(reached ? "§a✔ Місце знайдено" : t == null ? "§c✖ Дорога ще невідома"
                         : "§c✖ Дійти: §fX " + t[0] + ", Z " + t[1]));
+                if (!reached) lore.add(line("§7Там клацни табличку (повторно — з папером)"));
             }
         }
         if (c.nightOnly()) lore.add(line("§7Лише вночі"));
@@ -172,7 +193,7 @@ public final class ContractGui implements Listener {
             if (res.success() && event.getView().getTopInventory().getHolder() instanceof BoardHolder board) {
                 String filter = "all".equals(board.npcRole()) ? null : board.npcRole();
                 openSlotMap.put(player.getUniqueId(), fill(event.getView().getTopInventory(), player,
-                        contractManager.availableForPhase(phaseManager, board.phaseId(), filter)));
+                        contractManager.availableForPhase(phaseManager, board.phaseId(), filter), board.phaseId()));
             }
         });
     }
@@ -189,5 +210,10 @@ public final class ContractGui implements Listener {
         if (event.getView().getTopInventory().getHolder() instanceof BoardHolder) {
             openSlotMap.remove(event.getPlayer().getUniqueId());
         }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        openSlotMap.remove(event.getPlayer().getUniqueId());
     }
 }

@@ -398,7 +398,9 @@ public final class SettlementLocator {
                     report.add(rec.projectId() + " (" + rec.originX() + ", " + rec.originY() + ", " + rec.originZ()
                             + "): заповнено " + res.blocksFilled() + " бл., макс. глибина " + res.maxDepth());
                 } else {
-                    int newY = plotY(world, centerY, rec.originX(), rec.originZ(), data.sizeX(), data.sizeZ());
+                    int rsx = ConstructionQueue.rotatedSizeX(data.sizeX(), data.sizeZ(), rec.rotation());
+                    int rsz = ConstructionQueue.rotatedSizeZ(data.sizeX(), data.sizeZ(), rec.rotation());
+                    int newY = plotY(world, centerY, rec.originX(), rec.originZ(), rsx, rsz);
                     if (newY != rec.originY()) {
                         persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
                                 rec.projectId(), rec.settlementId(), rec.structureType(),
@@ -406,7 +408,8 @@ public final class SettlementLocator {
                                 rec.stageIndex(), rec.targetStage(), rec.state(),
                                 rec.nextTransitionUtc(), rec.stepCursor(), rec.failedAttempts(), rec.lastError()
                         ));
-                        queue.snapshotPlot(world, rec.projectId(), rec.structureType(), rec.originX(), newY, rec.originZ(), now);
+                        queue.snapshotPlot(world, rec.projectId(), rec.structureType(),
+                                rec.originX(), newY, rec.originZ(), rec.rotation(), now);
                     }
                     report.add(rec.projectId() + " [резерв]: Y=" + rec.originY() + " -> " + newY);
                 }
@@ -444,12 +447,14 @@ public final class SettlementLocator {
             } catch (IOException ignored) {
                 // fallback 9x9
             }
-            int oy = plotY(world, cy, ox, oz, sx, sz);
+            int rsx = ConstructionQueue.rotatedSizeX(sx, sz, plot.rotation());
+            int rsz = ConstructionQueue.rotatedSizeZ(sx, sz, plot.rotation());
+            int oy = plotY(world, cy, ox, oz, rsx, rsz);
 
             if (plot.ruinOnStart()) {
                 queue.placeImmediate(world, plot.id(), plot.structureType(), ox, oy, oz, plot.rotation(), 0, now);
             } else {
-                queue.snapshotPlot(world, plot.id(), plot.structureType(), ox, oy, oz, now);
+                queue.snapshotPlot(world, plot.id(), plot.structureType(), ox, oy, oz, plot.rotation(), now);
             }
             persistence.saveConstruction(new PersistenceManager.ConstructionRecord(
                     plot.id(), settlementId, plot.structureType(),

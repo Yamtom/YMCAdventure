@@ -13,6 +13,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import me.yamtom.ymcadventure.contracts.ContractDef;
+import me.yamtom.ymcadventure.contracts.RewardManager;
 import me.yamtom.ymcadventure.core.EventLifecycleState;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
@@ -21,7 +22,7 @@ import me.yamtom.ymcadventure.events.FirstSettlementModule;
 import me.yamtom.ymcadventure.settlements.SettlementState;
 
 /**
- * Команда гравця {@code /settlement [journal|rewards|vote <назва>]}.
+ * Команда гравця {@code /settlement [journal|survey|rewards|vote <назва>]}.
  * Дотримується дієгетичного стилю — не показує гравцям приховані відсотки чи лічильники ресурсів.
  */
 public final class SettlementCommand implements CommandExecutor, TabCompleter {
@@ -51,12 +52,17 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
                 claimRewards(sender);
                 yield true;
             }
+            case "survey" -> {
+                if (sender instanceof Player player) module.surveyExpedition(player);
+                else sender.sendMessage("Ця команда доступна лише для гравців.");
+                yield true;
+            }
             case "vote" -> {
                 handleVote(sender, args);
                 yield true;
             }
             default -> {
-                sender.sendMessage("§eВикористання: §f/settlement [journal|rewards|vote <назва>]");
+                sender.sendMessage("§eВикористання: §f/settlement [journal|survey|rewards|vote <назва>]");
                 yield true;
             }
         };
@@ -81,21 +87,23 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
         String name = (set != null && set.name() != null && !set.name().isBlank()) ? set.name() : "Покинутий форпост";
         sender.sendMessage("§6§l«" + name + "»");
         if (state.lifecycleState() == EventLifecycleState.PERSISTENT) {
-            if (module.isSettlementFullyRestored()) {
+            if (set == null || !set.discovered()) {
+                sender.sendMessage("§7Стан: сезон завершився, форпост залишився невідкритим.");
+            } else if (module.isSettlementFullyRestored()) {
                 sender.sendMessage("§7Стан: §aПовністю відбудовано · постійний центр світу");
             } else {
-                sender.sendMessage("§7Стан: §aЗасновано §8· майстри фоново завершують останні споруди (дошка контрактів відкрита)");
+                sender.sendMessage("§7Стан: §eВідбудову продовжують майстри громади");
             }
         } else {
             sender.sendMessage("§7Поточна віха: §e" + phase.titleUk());
         }
         if (set != null && set.discovered() && set.centerX() != null && set.centerZ() != null) {
             sender.sendMessage("§7Орієнтир форпосту: §fX: " + set.centerX() + ", Z: " + set.centerZ());
-        } else {
+        } else if (state.lifecycleState() != EventLifecycleState.PERSISTENT) {
             sender.sendMessage("§7Форпост ще чекає на першого першопрохідця.");
         }
         sender.sendMessage("§8Підкоманди: /settlement journal · /settlement rewards"
-                + (state.lifecycleState() == EventLifecycleState.ACTIVE ? " · /settlement vote <назва>" : ""));
+                + (module.isNameVoteOpen(Instant.now()) ? " · /settlement vote <назва>" : ""));
     }
 
     private void showJournal(CommandSender sender) {
@@ -109,19 +117,30 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
 
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
         if (set == null || !set.discovered() || set.centerX() == null || set.centerZ() == null) {
+            if (module.seasonEnded()) {
+                player.sendMessage("§7• Сезон завершився. Форпост залишився невідкритим.");
+                return;
+            }
             player.sendMessage("§7• Спершу знайдіть покинутий форпост: орієнтир є у старому листі.");
+            if (set != null && set.placedInitial() && set.centerX() != null && set.centerZ() != null) {
+                if (!player.getWorld().getName().equalsIgnoreCase(module.config().worldName())) {
+                    player.sendMessage("§7• Орієнтир від вашої позиції доступний у світі §f" + module.config().worldName());
+                    return;
+                }
+                var location = player.getLocation();
+                int dx = set.centerX() - location.getBlockX();
+                int dz = set.centerZ() - location.getBlockZ();
+                long distance = Math.max(25, Math.round(Math.hypot(dx, dz) / 25.0) * 25);
+                player.sendMessage("§7• Від вас приблизно §f" + distance + " блоків §7· напрямок: §f"
+                        + RewardManager.direction(dx, dz));
+            }
             return;
         }
 
         Set<String> found = persistence.loadQuestProgress(uuid, "a_forgotten_history")
                 .map(r -> JsonMini.readStringSet(r.fragmentsJson())).orElse(Set.of());
-        player.sendMessage("§7• Фрагменти щоденника: §f" + found.size() + " / 3");
-        String[] places = {"біля криниці", "у сторожовій вежі", "на складі"};
-        for (int i = 0; i < places.length; i++) {
-            if (!found.contains("frag_" + (i + 1))) {
-                player.sendMessage("§8    пошукайте в бочці чи скрині " + places[i]);
-            }
-        }
+        player.sendMessage("§7• Особисті фрагменти щоденника: §f" + found.size() + " / " + module.diaryFragmentCount());
+        player.sendMessage("§7• " + module.sharedDiaryStatus(JsonMini.readIntMap(set.phaseProgressJson())));
 
         String phaseId = persistence.loadEventState(module.id())
                 .map(PersistenceManager.EventStateRecord::currentPhaseId)
@@ -149,6 +168,7 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
                 player.sendMessage("§7• " + c.titleUk() + ": §f" + status);
             }
         }
+        player.sendMessage("§7• На місці експедиції огляньте табличку або введіть §f/settlement survey§7. Для повторного звіту тримайте папір.");
         player.sendMessage("§7• Замовлення приймають жителі поселення: клацніть по них.");
     }
 
@@ -161,14 +181,11 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
         EventLifecycleState lifecycle = persistence.loadEventState(module.id())
                 .map(PersistenceManager.EventStateRecord::lifecycleState).orElse(EventLifecycleState.SCHEDULED);
         if (lifecycle != EventLifecycleState.EPILOGUE && lifecycle != EventLifecycleState.PERSISTENT) {
-            player.sendMessage("§eНагороди Засновників вручать після заснування поселення, з 3 лютого.");
+            player.sendMessage("§eНагороди Засновників вручать після завершення сезону.");
             return;
         }
-        int thresh = module.config().participationThreshold();
         if (!module.rewardManager().isEligibleForFounderRewards(player.getUniqueId())) {
-            int done = persistence.countPlayerCompletions(player.getUniqueId());
-            player.sendMessage("§eПам'ятні нагороди Засновників відкриваються після §f" + thresh
-                    + " §eконтрактів (у тебе зараз: §f" + done + "§e).");
+            player.sendMessage("§eНагороди доступні учасникам зі списку, зафіксованого після завершення сезону.");
             return;
         }
         List<String> granted = module.rewardManager().claimFounderRewards(
@@ -194,8 +211,13 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
                     + (chosen == null || chosen.isBlank() ? "." : ": поселення називається §f«" + chosen + "»§e."));
             return;
         }
+        Instant now = Instant.now();
+        if (!module.isNameVoteOpen(now)) {
+            player.sendMessage("§7Голосування доступне на етапі заснування за календарем, після відкриття форпосту й до завершення сезону.");
+            return;
+        }
         if (args.length < 2) {
-            Map<String, Integer> tally = persistence.tallyNameVotes();
+            Map<String, Integer> tally = module.nameVoteTally();
             player.sendMessage("§6Голосування за назву поселення: §f/settlement vote <назва>");
             if (!tally.isEmpty()) {
                 tally.entrySet().stream().limit(5).forEach(e ->
@@ -208,19 +230,23 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
             if (i > 1) sb.append(' ');
             sb.append(args[i]);
         }
-        String clean = sb.toString().replaceAll("[^\\p{L}\\p{N} '\\-]", "").trim();
+        String clean = PersistenceManager.normalizeNameVote(sb.toString());
+        if (!clean.matches("[\\p{L}\\p{M}\\p{N} '\u2019-]+")) {
+            player.sendMessage("§cВикористовуйте літери, цифри, пробіли, апостроф або дефіс.");
+            return;
+        }
         if (clean.length() < 3 || clean.length() > 24) {
             player.sendMessage("§cНазва має містити від 3 до 24 символів (літери, цифри, пробіли).");
             return;
         }
-        persistence.recordNameVote(player.getUniqueId(), clean, Instant.now().getEpochSecond());
+        persistence.recordNameVote(player.getUniqueId(), clean, now.getEpochSecond());
         player.sendMessage("§a✦ Твій голос за назву §f«" + clean + "» §aзараховано!");
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return List.of("journal", "rewards", "vote").stream()
+            return List.of("journal", "survey", "rewards", "vote").stream()
                     .filter(s -> s.startsWith(args[0].toLowerCase()))
                     .toList();
         }

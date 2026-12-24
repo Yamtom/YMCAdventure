@@ -52,4 +52,54 @@ class PersistenceManagerTest {
             assertTrue(pm2.getContributors(1).containsKey(".BedrockFriend"));
         }
     }
+
+    @Test
+    void founderSnapshotExcludesLateAndOtherEventContractsAndSurvivesReopen() {
+        File db = tempDir.resolve("founders.db").toFile();
+        UUID founder = UUID.randomUUID();
+        UUID latePlayer = UUID.randomUUID();
+        String event = "first_settlement";
+        try (PersistenceManager pm = new PersistenceManager(db, Logger.getLogger("test"))) {
+            pm.open();
+            pm.recordPlayerSeen(founder, "Founder", 1L);
+            pm.recordPlayerSeen(latePlayer, "Late", 1L);
+            pm.recordStoryContribution(event, "story:outpost", founder, 10L);
+            pm.recordStoryContribution(event, "story:diary", founder, 11L);
+            pm.recordStoryContribution(event, "story:diary", founder, 12L);
+            pm.recordContractCompletion(event, "supply", founder, 1, 12L);
+            for (long time : List.of(10L, 11L, 12L)) {
+                pm.recordContractCompletion(event, "supply", latePlayer, 1, time);
+            }
+            assertEquals(1, pm.countPlayerCompletions(founder));
+            assertEquals(3, pm.countPlayerCompletions(latePlayer));
+            pm.recordContractCompletion("other_event", "supply", latePlayer, 1, 11L);
+            pm.recordContractCompletion(event, "charter", latePlayer, 1, 20L);
+            var snapshot = pm.freezeFounders(event, 20L, 3);
+            assertEquals(java.util.Set.of(founder.toString()), snapshot.eligible());
+            assertEquals(Map.of("Founder", 3, "Late", 1), snapshot.contributors());
+        }
+        try (PersistenceManager pm = new PersistenceManager(db, Logger.getLogger("test"))) {
+            pm.open();
+            pm.recordContractCompletion(event, "charter", latePlayer, 1, 30L);
+            var snapshot = pm.freezeFounders(event, 40L, 1);
+            assertEquals(java.util.Set.of(founder.toString()), snapshot.eligible());
+            assertEquals(Map.of("Founder", 3, "Late", 1), snapshot.contributors());
+        }
+    }
+
+    @Test
+    void groupsUkrainianSpellingsAndIgnoresVotesOutsideWindow() {
+        File db = tempDir.resolve("votes.db").toFile();
+        try (PersistenceManager pm = new PersistenceManager(db, Logger.getLogger("test"))) {
+            pm.open();
+            UUID first = UUID.randomUUID();
+            pm.recordNameVote(UUID.randomUUID(), "Зарано", 9);
+            pm.recordNameVote(first, "Перше Вогнище", 10);
+            pm.recordNameVote(UUID.randomUUID(), "  перше    вогнище  ", 11);
+            pm.recordNameVote(UUID.randomUUID(), "Запізно", 20);
+            assertEquals(Map.of("Перше Вогнище", 2), pm.tallyNameVotes(10, 20));
+            pm.recordNameVote(first, "Перша Вежа", 12);
+            assertEquals(List.of("перше вогнище", "Перша Вежа"), List.copyOf(pm.tallyNameVotes(10, 20).keySet()));
+        }
+    }
 }

@@ -9,10 +9,15 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -129,6 +134,13 @@ public final class PersistenceManager implements Closeable {
                     )
                     """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_cc_player_contract ON contract_completions(player_uuid, contract_id)");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS founder_snapshots (
+                        event_id TEXT PRIMARY KEY,
+                        eligible_json TEXT NOT NULL,
+                        contributors_json TEXT NOT NULL
+                    )
+                    """);
             st.execute("""
                     CREATE TABLE IF NOT EXISTS player_quest_progress (
                         player_uuid TEXT NOT NULL,
@@ -485,6 +497,85 @@ public final class PersistenceManager implements Closeable {
         });
     }
 
+    public void recordStoryContribution(String eventId, String taskId, UUID player, long nowUtc) {
+        runSync(() -> {
+            try (PreparedStatement ps = connection.prepareStatement("""
+                    INSERT INTO contract_completions(event_id, contract_id, player_uuid, amount, completed_utc)
+                    SELECT ?, ?, ?, 1, ?
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM contract_completions WHERE event_id = ? AND contract_id = ? AND player_uuid = ?
+                    )
+                    """)) {
+                ps.setString(1, eventId);
+                ps.setString(2, taskId);
+                ps.setString(3, player.toString());
+                ps.setLong(4, nowUtc);
+                ps.setString(5, eventId);
+                ps.setString(6, taskId);
+                ps.setString(7, player.toString());
+                ps.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    public record FounderSnapshot(Set<String> eligible, Map<String, Integer> contributors) {}
+
+    public FounderSnapshot freezeFounders(String eventId, long cutoffUtc, int threshold) {
+        return runSync(() -> {
+            try (PreparedStatement check = connection.prepareStatement(
+                    "SELECT eligible_json, contributors_json FROM founder_snapshots WHERE event_id = ?")) {
+                check.setString(1, eventId);
+                try (ResultSet rs = check.executeQuery()) {
+                    if (rs.next()) {
+                        return new FounderSnapshot(JsonMini.readStringSet(rs.getString(1)), JsonMini.readIntMap(rs.getString(2)));
+                    }
+                }
+            }
+
+            Set<String> eligible = new LinkedHashSet<>();
+            Map<String, Integer> contributors = new LinkedHashMap<>();
+            try (PreparedStatement select = connection.prepareStatement("""
+                    WITH contributions(player_uuid, task) AS (
+                        SELECT player_uuid, contract_id FROM contract_completions
+                        WHERE event_id = ? AND completed_utc < ?
+                        UNION
+                        SELECT discovered_by_uuid, 'story:outpost' FROM settlement_state
+                        WHERE ? = 'first_settlement' AND settlement_id = 'first_outpost' AND discovered_utc < ?
+                        UNION
+                        SELECT player_uuid, 'story:diary' FROM player_quest_progress
+                        WHERE ? = 'first_settlement' AND quest_id = 'a_forgotten_history' AND progress > 0 AND updated_utc < ?
+                    )
+                    SELECT c.player_uuid, a.last_name, COUNT(*) AS completions
+                    FROM contributions c JOIN player_activity a ON a.player_uuid = c.player_uuid
+                    GROUP BY c.player_uuid, a.last_name
+                    ORDER BY completions DESC, a.last_name, c.player_uuid
+                    """)) {
+                select.setString(1, eventId);
+                select.setLong(2, cutoffUtc);
+                select.setString(3, eventId);
+                select.setLong(4, cutoffUtc);
+                select.setString(5, eventId);
+                select.setLong(6, cutoffUtc);
+                try (ResultSet rs = select.executeQuery()) {
+                    while (rs.next()) {
+                        int completed = rs.getInt("completions");
+                        contributors.merge(rs.getString("last_name"), completed, Integer::sum);
+                        if (completed >= threshold) eligible.add(rs.getString("player_uuid"));
+                    }
+                }
+            }
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO founder_snapshots(event_id, eligible_json, contributors_json) VALUES (?, ?, ?)")) {
+                insert.setString(1, eventId);
+                insert.setString(2, JsonMini.toJson(eligible));
+                insert.setString(3, JsonMini.toJson(contributors));
+                insert.executeUpdate();
+            }
+            return new FounderSnapshot(eligible, contributors);
+        });
+    }
+
     public int countPlayerCompletions(UUID playerUuid) {
         return runSync(() -> {
             try (PreparedStatement ps = connection.prepareStatement(
@@ -763,16 +854,40 @@ public final class PersistenceManager implements Closeable {
         });
     }
 
+    public static String normalizeNameVote(String name) {
+        return Normalizer.normalize(name, Normalizer.Form.NFC).replaceAll("(?U)\\s+", " ").strip();
+    }
+
     public Map<String, Integer> tallyNameVotes() {
+        return tallyNameVotes(Long.MIN_VALUE, Long.MAX_VALUE);
+    }
+
+    public Map<String, Integer> tallyNameVotes(long openUtc, long closeUtc) {
         return runSync(() -> {
-            Map<String, Integer> tally = new LinkedHashMap<>();
-            try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT proposed_name, COUNT(*) AS cnt FROM settlement_name_votes GROUP BY LOWER(proposed_name) ORDER BY cnt DESC, MIN(voted_utc) ASC")) {
-                while (rs.next()) {
-                    tally.put(rs.getString(1), rs.getInt(2));
+            record Candidate(String display, int count, long firstVote) {}
+            Map<String, Candidate> groups = new LinkedHashMap<>();
+            try (PreparedStatement ps = connection.prepareStatement("""
+                    SELECT proposed_name, voted_utc FROM settlement_name_votes
+                    WHERE voted_utc >= ? AND voted_utc < ? ORDER BY voted_utc, player_uuid
+                    """)) {
+                ps.setLong(1, openUtc);
+                ps.setLong(2, closeUtc);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String display = normalizeNameVote(rs.getString(1));
+                        if (display.isEmpty()) continue;
+                        String key = display.toLowerCase(Locale.ROOT);
+                        Candidate vote = new Candidate(display, 1, rs.getLong(2));
+                        groups.merge(key, vote, (first, next) ->
+                                new Candidate(first.display(), first.count() + 1, first.firstVote()));
+                    }
                 }
             }
+            Map<String, Integer> tally = new LinkedHashMap<>();
+            groups.values().stream()
+                    .sorted(Comparator.comparingInt(Candidate::count).reversed()
+                            .thenComparingLong(Candidate::firstVote).thenComparing(Candidate::display))
+                    .forEach(candidate -> tally.put(candidate.display(), candidate.count()));
             return tally;
         });
     }
