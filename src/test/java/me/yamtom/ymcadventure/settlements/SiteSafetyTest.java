@@ -3,6 +3,7 @@ package me.yamtom.ymcadventure.settlements;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import org.bukkit.Material;
 import org.junit.jupiter.api.Test;
 import me.yamtom.ymcadventure.contracts.ContractDef;
 
@@ -21,18 +22,6 @@ class SiteSafetyTest {
     }
 
     @Test
-    void canopyIsNotGround() {
-        for (String s : List.of("oak_leaves", "spruce_log", "oak_wood", "brown_mushroom_block",
-                "mushroom_stem", "bamboo", "bee_nest", "snow")) {
-            assertTrue(SiteSafety.isCanopy(s), s);
-        }
-        for (String s : List.of("grass_block", "stone", "dirt_path", "snow_block", "moss_block",
-                "oak_planks", "stripped_oak_log", "stripped_oak_wood", "water")) {
-            assertFalse(SiteSafety.isCanopy(s), s);
-        }
-    }
-
-    @Test
     void starterLetterGivesOnlyTheNeighbourhood() {
         assertEquals(-600, me.yamtom.ymcadventure.contracts.RewardManager.approximate(-560));
         assertEquals(100, me.yamtom.ymcadventure.contracts.RewardManager.approximate(144));
@@ -43,5 +32,39 @@ class SiteSafetyTest {
         ContractDef.Site site = new ContractDef.Site(500, 90, 24, "a", "b");
         assertArrayEquals(new int[]{600, 0}, site.target(100, 0, 2000));
         assertArrayEquals(new int[]{968, 0}, site.target(580, 0, 2000));
+    }
+
+    @Test
+    void groundFilterSkipsCanopyLogsAndFoliage() {
+        for (String s : List.of("oak_leaves", "spruce_leaves", "dark_oak_log", "oak_wood", "birch_log",
+                "warped_stem", "crimson_hyphae", "mangrove_roots", "brown_mushroom_block", "red_mushroom_block",
+                "mushroom_stem", "bamboo", "snow", "short_grass", "tall_grass", "fern", "bee_nest",
+                "moss_carpet", "vine", "oak_sapling", "sugar_cane", "cactus", "cobweb")) {
+            assertTrue(SettlementLocator.isCanopyOrFoliage(s), s);
+        }
+        for (String s : List.of("grass_block", "dirt", "podzol", "coarse_dirt", "stone", "gravel",
+                "sand", "water", "cobblestone", "deepslate", "moss_block", "mud")) {
+            assertFalse(SettlementLocator.isCanopyOrFoliage(s), s);
+        }
+    }
+
+    @Test
+    void foundationMaterialMatchesFloorAndStage() {
+        assertEquals(Material.DIRT, ConstructionQueue.foundationMaterial("minecraft:coarse_dirt", 0, 0, 76, 0, 1));
+        assertEquals(Material.DIRT, ConstructionQueue.foundationMaterial("minecraft:dirt_path", 1, 0, 75, 0, 2));
+        assertEquals(Material.COBBLESTONE, ConstructionQueue.foundationMaterial("minecraft:coarse_dirt", 0, 0, 74, 0, 3));
+        assertEquals(Material.COBBLESTONE, ConstructionQueue.foundationMaterial("minecraft:stone_bricks", 2, 1, 76, 2, 1));
+        Material m0 = ConstructionQueue.foundationMaterial("minecraft:mossy_cobblestone", 0, 0, 0, 0, 1);
+        Material m1 = ConstructionQueue.foundationMaterial("minecraft:mossy_cobblestone", 0, 1, 0, 0, 1);
+        assertEquals(Material.MOSSY_COBBLESTONE, m0);
+        assertEquals(Material.COBBLESTONE, m1);
+    }
+
+    @Test
+    void medianHeightTracksSlopeWithinBounds() {
+        assertEquals(76, SettlementLocator.medianHeight(new int[]{75, 75, 76, 77, 78}, 79));
+        assertEquals(74, SettlementLocator.medianHeight(new int[]{60, 62, 65, 66, 68}, 79));
+        assertEquals(84, SettlementLocator.medianHeight(new int[]{90, 91, 92}, 79));
+        assertEquals(79, SettlementLocator.medianHeight(new int[]{}, 79));
     }
 }
