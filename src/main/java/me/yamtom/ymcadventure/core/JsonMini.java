@@ -26,6 +26,10 @@ public final class JsonMini {
         return GSON.toJson(obj);
     }
 
+    public static <T> T read(String json, Class<T> type) {
+        return GSON.fromJson(json, type);
+    }
+
     public static Map<String, Integer> readIntMap(String json) {
         if (json == null || json.isBlank()) return new LinkedHashMap<>();
         Map<String, Integer> m = GSON.fromJson(json, INT_MAP_TYPE);

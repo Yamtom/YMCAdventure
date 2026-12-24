@@ -41,6 +41,7 @@ public final class PersistenceManager implements Closeable {
     private final Logger logger;
     private final ExecutorService dbExecutor;
     private Connection connection;
+    private volatile Thread databaseThread;
 
     public PersistenceManager(File dbFile, Logger logger) {
         this.dbFile = dbFile;
@@ -48,6 +49,7 @@ public final class PersistenceManager implements Closeable {
         this.dbExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "AdventureEvents-SQLite");
             t.setDaemon(true);
+            databaseThread = t;
             return t;
         });
     }
@@ -134,6 +136,16 @@ public final class PersistenceManager implements Closeable {
                     )
                     """);
             st.execute("CREATE INDEX IF NOT EXISTS idx_cc_player_contract ON contract_completions(player_uuid, contract_id)");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS pending_deliveries (
+                        event_id TEXT NOT NULL,
+                        player_uuid TEXT NOT NULL,
+                        delivery_id TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        committed INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(event_id, player_uuid)
+                    )
+                    """);
             st.execute("""
                     CREATE TABLE IF NOT EXISTS founder_snapshots (
                         event_id TEXT PRIMARY KEY,
@@ -222,15 +234,60 @@ public final class PersistenceManager implements Closeable {
     }
 
     public <T> T runSync(Callable<T> task) {
+        if (Thread.currentThread() == databaseThread) {
+            try {
+                return task.call();
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException("Помилка SQLite", e);
+            }
+        }
+        Future<T> future = dbExecutor.submit(task);
+        boolean interrupted = false;
         try {
-            Future<T> future = dbExecutor.submit(task);
-            return future.get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Перервано операцію SQLite", e);
+            while (true) {
+                try {
+                    return future.get();
+                } catch (InterruptedException e) {
+                    // Виклик має дочекатися результату, щоб не відкотити інвентар після успішного COMMIT.
+                    interrupted = true;
+                }
+            }
         } catch (ExecutionException e) {
             throw new IllegalStateException("Помилка SQLite: " + e.getCause().getMessage(), e.getCause());
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
+    }
+
+    public <T> T transaction(Callable<T> work) {
+        return runSync(() -> {
+            if (!connection.getAutoCommit()) return work.call();
+            connection.setAutoCommit(false);
+            boolean transactionEnded = false;
+            try {
+                T result = work.call();
+                connection.commit();
+                transactionEnded = true;
+                return result;
+            } catch (Exception | Error error) {
+                try {
+                    connection.rollback();
+                    transactionEnded = true;
+                } catch (SQLException rollbackError) {
+                    error.addSuppressed(rollbackError);
+                    try {
+                        connection.close();
+                    } catch (SQLException closeError) {
+                        error.addSuppressed(closeError);
+                    }
+                }
+                throw error;
+            } finally {
+                if (transactionEnded) connection.setAutoCommit(true);
+            }
+        });
     }
 
     public void runAsync(Runnable task) {
@@ -453,33 +510,80 @@ public final class PersistenceManager implements Closeable {
     }
 
     public void recordContractCompletion(String eventId, String contractId, UUID playerUuid, int amount, long nowUtc) {
-        runSync(() -> {
-            boolean oldAuto = connection.getAutoCommit();
-            connection.setAutoCommit(false);
-            try {
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "INSERT INTO contract_completions(event_id, contract_id, player_uuid, amount, completed_utc) VALUES(?, ?, ?, ?, ?)")) {
-                    ps.setString(1, eventId);
-                    ps.setString(2, contractId);
-                    ps.setString(3, playerUuid.toString());
-                    ps.setInt(4, amount);
-                    ps.setLong(5, nowUtc);
-                    ps.executeUpdate();
-                }
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "UPDATE player_activity SET contracts_completed = contracts_completed + 1 WHERE player_uuid = ?")) {
-                    ps.setString(1, playerUuid.toString());
-                    ps.executeUpdate();
-                }
-                connection.commit();
-            } catch (SQLException e) {
-                connection.rollback();
-                throw e;
-            } finally {
-                connection.setAutoCommit(oldAuto);
+        transaction(() -> {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "INSERT INTO contract_completions(event_id, contract_id, player_uuid, amount, completed_utc) VALUES(?, ?, ?, ?, ?)")) {
+                ps.setString(1, eventId);
+                ps.setString(2, contractId);
+                ps.setString(3, playerUuid.toString());
+                ps.setInt(4, amount);
+                ps.setLong(5, nowUtc);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "UPDATE player_activity SET contracts_completed = contracts_completed + 1 WHERE player_uuid = ?")) {
+                ps.setString(1, playerUuid.toString());
+                ps.executeUpdate();
             }
             return null;
         });
+    }
+
+    public record PendingDelivery(String eventId, UUID player, String id, String payload, boolean committed) {}
+
+    public void prepareDelivery(PendingDelivery delivery) {
+        runSync(() -> {
+            try (PreparedStatement ps = connection.prepareStatement("""
+                    INSERT INTO pending_deliveries(event_id, player_uuid, delivery_id, payload) VALUES (?, ?, ?, ?)
+                    """)) {
+                ps.setString(1, delivery.eventId());
+                ps.setString(2, delivery.player().toString());
+                ps.setString(3, delivery.id());
+                ps.setString(4, delivery.payload());
+                ps.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    public Optional<PendingDelivery> pendingDelivery(String eventId, UUID player) {
+        return runSync(() -> {
+            try (PreparedStatement ps = connection.prepareStatement("""
+                    SELECT delivery_id, payload, committed FROM pending_deliveries WHERE event_id = ? AND player_uuid = ?
+                    """)) {
+                ps.setString(1, eventId);
+                ps.setString(2, player.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? Optional.of(new PendingDelivery(eventId, player, rs.getString(1),
+                            rs.getString(2), rs.getBoolean(3))) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    public void commitDelivery(PendingDelivery delivery, Runnable writes) {
+        transaction(() -> {
+            // Стан квитанції та всі ефекти контракту переходять разом або відкочуються разом.
+            if (updatePendingDelivery(delivery, "UPDATE pending_deliveries SET committed = 1 "
+                    + "WHERE event_id = ? AND player_uuid = ? AND delivery_id = ? AND committed = 0") == 1) {
+                writes.run();
+            }
+            return null;
+        });
+    }
+
+    public void clearDelivery(PendingDelivery delivery) {
+        runSync(() -> updatePendingDelivery(delivery,
+                "DELETE FROM pending_deliveries WHERE event_id = ? AND player_uuid = ? AND delivery_id = ?"));
+    }
+
+    private int updatePendingDelivery(PendingDelivery delivery, String sql) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, delivery.eventId());
+            ps.setString(2, delivery.player().toString());
+            ps.setString(3, delivery.id());
+            return ps.executeUpdate();
+        }
     }
 
     public Long getLastCompletionTime(UUID playerUuid, String contractId) {
