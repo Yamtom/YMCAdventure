@@ -32,6 +32,9 @@ commands:
     description: Скасувати активний відлік автоперезавантаження по пам'яті
     usage: /memcancel
     permission: ymcadventure.admin
+  welcome:
+    description: Показати привітання поточного сезону
+    usage: /welcome [first]
 
 permissions:
   ymcadventure.use:

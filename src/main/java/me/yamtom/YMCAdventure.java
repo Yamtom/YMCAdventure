@@ -8,8 +8,10 @@ import me.yamtom.ymcadventure.commands.AdvAdminCommand;
 import me.yamtom.ymcadventure.commands.SettlementCommand;
 import me.yamtom.ymcadventure.commands.YmcAdventureCommand;
 import me.yamtom.ymcadventure.core.EventManager;
+import me.yamtom.ymcadventure.core.LootrSoundFixListener;
 import me.yamtom.ymcadventure.core.MemoryGuard;
 import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.core.WelcomeListener;
 import me.yamtom.ymcadventure.events.FirstSettlementModule;
 import me.yamtom.ymcadventure.hooks.BlueMapHook;
 import me.yamtom.ymcadventure.hooks.CoreProtectHook;
@@ -65,6 +67,11 @@ public final class YMCAdventure extends JavaPlugin {
 
         PluginCommand ymcCmd = Objects.requireNonNull(getCommand("ymcadventure"));
         ymcCmd.setExecutor(new YmcAdventureCommand(this, persistence, firstSettlement, mapUrl));
+
+        WelcomeListener welcomeListener = new WelcomeListener(this, mapUrl);
+        Bukkit.getPluginManager().registerEvents(welcomeListener, this);
+        Objects.requireNonNull(getCommand("welcome")).setExecutor(welcomeListener);
+        Bukkit.getPluginManager().registerEvents(new LootrSoundFixListener(), this);
 
         this.memoryGuard = new MemoryGuard(this, getConfig().getConfigurationSection("memory_guard"), getLogger());
         Objects.requireNonNull(getCommand("mem")).setExecutor(memoryGuard);
