@@ -22,12 +22,12 @@ class ActivityScalerTest {
         assertEquals(1.0, scaler.multiplier(4), 1e-9);
         assertEquals(1.0, scaler.multiplier(0), 1e-9); // defaults to 4 when 0 observed
         Map<String, Integer> total = scaler.scaleTotal(4);
-        assertEquals(512, total.get("timber"));
-        assertEquals(768, total.get("stone"));
-        assertEquals(256, total.get("food"));
-        assertEquals(64, total.get("iron"));
-        assertEquals(96, total.get("wool"));
-        assertEquals(128, total.get("coal"));
+        assertEquals(455, total.get("timber"));
+        assertEquals(682, total.get("stone"));
+        assertEquals(227, total.get("food"));
+        assertEquals(57, total.get("iron"));
+        assertEquals(85, total.get("wool"));
+        assertEquals(114, total.get("coal"));
     }
 
     @Test
@@ -39,9 +39,9 @@ class ActivityScalerTest {
         int p4 = scaler.scaleTotal(4).get("timber");
         int p10 = scaler.scaleTotal(10).get("timber");
         int p20 = scaler.scaleTotal(20).get("timber");
-        assertEquals(Math.round(512 * Math.pow(0.25, 0.65)), p1);
-        assertEquals(512, p4);
-        assertEquals(Math.round(512 * Math.pow(2.5, 0.65)), p10);
-        assertEquals(Math.round(512 * Math.pow(5.0, 0.65)), p20);
+        assertEquals(Math.round(455 * Math.pow(0.25, 0.65)), p1);
+        assertEquals(455, p4);
+        assertEquals(Math.round(455 * Math.pow(2.5, 0.65)), p10);
+        assertEquals(Math.round(455 * Math.pow(5.0, 0.65)), p20);
     }
 }

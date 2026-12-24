@@ -50,13 +50,14 @@ scaling:
   min_players: 1
   max_players: 20
   exponent: 0.65
+  # Калібровано під 3.33333 ефективних гравців (3 постійних + 1 епізодичний): (3.33333 / 4)^0.65 ≈ 0.88824
   base_resources:
-    timber: 512
-    stone: 768
-    food: 256
-    iron: 64
-    wool: 96
-    coal: 128
+    timber: 455
+    stone: 682
+    food: 227
+    iron: 57
+    wool: 85
+    coal: 114
 
 rewards:
   personal: true
