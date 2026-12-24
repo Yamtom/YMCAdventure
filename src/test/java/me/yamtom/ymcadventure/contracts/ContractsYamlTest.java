@@ -100,4 +100,86 @@ class ContractsYamlTest {
                     "Невідомий матеріал нагороди " + rw.material() + " у the_missing_supplies");
         }
     }
+
+    private record LoadedData(PhaseManager pm, ContractManager cm) {}
+
+    private LoadedData loadData() throws IOException {
+        try (InputStream eIn = getClass().getResourceAsStream("/events/first_settlement/event.yml");
+             InputStream pIn = getClass().getResourceAsStream("/events/first_settlement/phases.yml");
+             InputStream cIn = getClass().getResourceAsStream("/events/first_settlement/contracts.yml")) {
+            EventConfig cfg = EventConfig.fromYaml(eIn);
+            return new LoadedData(
+                    PhaseManager.fromYaml(pIn, cfg.timezone(), cfg.calendarGates()),
+                    ContractManager.fromYaml(cIn)
+            );
+        }
+    }
+
+    private static int emeraldReward(ContractDef c) {
+        return c.rewards().stream()
+                .filter(r -> "minecraft:emerald".equals(r.material()))
+                .mapToInt(ContractDef.RewardItem::amount)
+                .sum();
+    }
+
+    @Test
+    void noContractOrQuestLeaksProgressToFuturePhases() throws IOException {
+        LoadedData data = loadData();
+        List<ContractDef> all = new java.util.ArrayList<>(data.cm().allContracts());
+        all.addAll(data.cm().allStoryQuests());
+        for (ContractDef c : all) {
+            int ownOrder = data.pm().byId(c.phase()).orElseThrow().order();
+            for (String targetPhase : c.progressEffects().keySet()) {
+                int targetOrder = data.pm().byId(targetPhase).orElseThrow().order();
+                assertTrue(targetOrder <= ownOrder,
+                        c.id() + " (phase " + c.phase() + ") не повинен нараховувати прогрес у майбутню фазу " + targetPhase);
+            }
+        }
+    }
+
+    @Test
+    void emeraldRewardsScaleFairlyAcrossContracts() throws IOException {
+        LoadedData data = loadData();
+        ContractDef wool = data.cm().byId("wool_for_shelter").orElseThrow();
+        ContractDef fuel = data.cm().byId("fuel_for_shelter").orElseThrow();
+        assertTrue(wool.cooldownHours() >= 12, "wool_for_shelter має мати cooldown >= 12 год");
+        assertTrue(fuel.cooldownHours() >= 12, "fuel_for_shelter має мати cooldown >= 12 год");
+
+        ContractDef iron = data.cm().byId("from_ore_to_iron").orElseThrow();
+        ContractDef weeklyIron = data.cm().byId("weekly_iron_order").orElseThrow();
+        assertTrue(emeraldReward(iron) >= 10, "from_ore_to_iron має давати >= 10 смарагдів");
+        assertTrue(emeraldReward(weeklyIron) >= 8, "weekly_iron_order має давати >= 8 смарагдів");
+    }
+
+    @Test
+    void allExpeditionSitesStayComfortablyInsideBorderFromOutpost() throws IOException {
+        LoadedData data = loadData();
+        for (ContractDef c : data.cm().allContracts()) {
+            if (c.site() == null) continue;
+            int[] t = c.site().target(-560, 144, 2000);
+            assertTrue(Math.abs(t[0]) <= 900 && Math.abs(t[1]) <= 900,
+                    "Експедиція " + c.id() + " занадто близько до межі світу: (" + t[0] + ", " + t[1] + ")");
+        }
+    }
+
+    @Test
+    void boardSortingPrioritizesScarceResourcesAndCurrentPhase() throws IOException {
+        LoadedData data = loadData();
+        List<ContractDef> raw = data.cm().availableForPhase(data.pm(), "place_to_call_home", null);
+        List<ContractDef> sorted = ContractManager.sortForBoard(
+                raw, data.pm(), "place_to_call_home", Set.of("iron"));
+
+        // Перші картки — ті, що дають дефіцитне залізо; спершу з поточної фази (from_ore_to_iron)
+        assertEquals("from_ore_to_iron", sorted.get(0).id());
+        assertTrue(sorted.get(1).storageEffects().containsKey("iron"));
+        assertTrue(sorted.get(2).storageEffects().containsKey("iron"));
+
+        // Одразу після дефіцитних — решта контрактів поточної фази
+        assertEquals("place_to_call_home", sorted.get(3).phase());
+
+        // Старі пригоди — в самому кінці дошки
+        ContractDef last = sorted.get(sorted.size() - 1);
+        assertEquals("ADVENTURE", last.category());
+        assertNotEquals("place_to_call_home", last.phase());
+    }
 }

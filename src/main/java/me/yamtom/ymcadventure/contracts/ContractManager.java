@@ -163,4 +163,34 @@ public final class ContractManager {
         }
         return out;
     }
+
+    /**
+     * Впорядковує контракти на дошці за пріоритетом:
+     * 0 — дають дефіцитний ресурс поточного етапу (спершу контракти поточної фази);
+     * 1 — контракти/пригоди поточної фази;
+     * 2 — давніші контракти постачання/відновлення;
+     * 3 — давніші пригоди (полювання/експедиції).
+     */
+    public static List<ContractDef> sortForBoard(
+            List<ContractDef> list,
+            PhaseManager pm,
+            String currentPhaseId,
+            Set<String> missingResources
+    ) {
+        Set<String> needed = missingResources == null ? Set.of() : missingResources;
+        List<ContractDef> sorted = new ArrayList<>(list);
+        sorted.sort(java.util.Comparator
+                .comparingInt((ContractDef c) -> boardPriority(c, currentPhaseId, needed))
+                .thenComparing((ContractDef c) -> !c.phase().equals(currentPhaseId))
+                .thenComparingInt(c -> -pm.byId(c.phase()).map(me.yamtom.ymcadventure.core.PhaseDef::order).orElse(0)));
+        return sorted;
+    }
+
+    private static int boardPriority(ContractDef c, String currentPhaseId, Set<String> needed) {
+        boolean suppliesNeeded = !needed.isEmpty()
+                && c.storageEffects().keySet().stream().anyMatch(needed::contains);
+        if (suppliesNeeded) return 0;
+        if (c.phase().equals(currentPhaseId)) return 1;
+        return "ADVENTURE".equals(c.category()) ? 3 : 2;
+    }
 }

@@ -66,7 +66,7 @@ contracts:
       storage: { wool: 8 }
       progress: { first_hearth: 1 }
     repeatable: true
-    cooldown_hours: 2
+    cooldown_hours: 12
 
   - id: fuel_for_shelter
     title: "Fuel for Shelter"
@@ -86,7 +86,7 @@ contracts:
       storage: { coal: 8 }
       progress: { first_hearth: 1 }
     repeatable: true
-    cooldown_hours: 2
+    cooldown_hours: 12
 
   - id: bread_for_settlers
     title: "Bread for the Settlers"
@@ -268,7 +268,7 @@ contracts:
         amount: 32
     reward:
       - material: minecraft:emerald
-        amount: 6
+        amount: 12
     settlement_effect:
       storage: { iron: 32 }
       progress: { place_to_call_home: 7 }
@@ -379,7 +379,7 @@ contracts:
         amount: 3
     settlement_effect:
       storage: {}
-      progress: { first_hearth: 4 }
+      progress: {}
     repeatable: true
     cooldown_hours: 20
 
@@ -422,7 +422,7 @@ contracts:
         amount: 4
     settlement_effect:
       storage: {}
-      progress: { first_hearth: 5 }
+      progress: {}
     repeatable: true
     cooldown_hours: 48
 
@@ -456,10 +456,10 @@ contracts:
     phase: place_to_call_home
     npc: pioneer
     type: EXPEDITION
-    description: "Коваль чув про стару виробку на заході. Розвідайте дорогу."
+    description: "Коваль чув про стару виробку на південному заході. Розвідайте дорогу."
     site:
       distance: 420
-      bearing: 255
+      bearing: 215
       artifact: "Клеймо старого коваля"
       story: "Залізо тут добре, та вода прибуває щоночі. Горно переносимо ближче до людей."
     requirements: []
@@ -529,7 +529,7 @@ contracts:
         amount: 24
     reward:
       - material: minecraft:emerald
-        amount: 5
+        amount: 9
     settlement_effect:
       storage: { iron: 24 }
       progress: {}
@@ -574,10 +574,10 @@ story_quests:
     title: "A Forgotten History"
     title_uk: "Забута історія"
     category: ADVENTURE
-    phase: reclamation
+    phase: remnants_of_the_past
     npc: pioneer
     type: FRAGMENTS
     goal: 3
     description: "Зберіть 3 фрагменти старого щоденника мешканців (схованки біля криниці, вежі та складу)."
     reward_text: "Пам'ятна книга «Хроніка минулого»"
-    progress_grant: { reclamation: 5 }
+    progress_grant: {}

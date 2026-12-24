@@ -101,6 +101,7 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("§7Орієнтир форпосту: §fX: " + set.centerX() + ", Z: " + set.centerZ());
         } else if (state.lifecycleState() != EventLifecycleState.PERSISTENT) {
             sender.sendMessage("§7Форпост ще чекає на першого першопрохідця.");
+            sender.sendMessage("§7Загубили лист? Приблизний напрямок і відстань: §f/settlement journal");
         }
         sender.sendMessage("§8Підкоманди: /settlement journal · /settlement rewards"
                 + (module.isNameVoteOpen(Instant.now()) ? " · /settlement vote <назва>" : ""));

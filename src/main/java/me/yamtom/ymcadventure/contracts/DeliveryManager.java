@@ -1,6 +1,7 @@
 package me.yamtom.ymcadventure.contracts;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.core.ResourceEconomy;
@@ -31,14 +33,13 @@ public final class DeliveryManager {
     private final String eventId;
     private final String settlementId;
     private final PersistenceManager persistence;
-    private final RewardManager rewardManager;
+    private static final NamespacedKey RECEIPT = new NamespacedKey("ymcadventure", "delivery_receipt");
 
     public DeliveryManager(String eventId, String settlementId,
-                           PersistenceManager persistence, RewardManager rewardManager) {
+                           PersistenceManager persistence) {
         this.eventId = eventId;
         this.settlementId = settlementId;
         this.persistence = persistence;
-        this.rewardManager = rewardManager;
     }
 
     /** Предмети з {@code contracts.yml}, яких немає серед ванільних матеріалів. */
@@ -52,75 +53,180 @@ public final class DeliveryManager {
 
     public record DeliveryResult(boolean success, String messageUk) {}
 
+    record DeliveryLine(String item, int amount) {}
+    record DeliveryPlan(String contractId, String category, String playerName, long time,
+                        List<DeliveryLine> lines, Map<String, Integer> stock, Map<String, Integer> progress,
+                        List<ContractDef.RewardItem> rewards, int resetGoal) {}
+    enum Recovery { CANCEL, COMMIT, PAY, FINISH, INCONSISTENT }
+
     public DeliveryResult tryComplete(Player player, ContractDef contract, Instant now) {
         if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
-            return new DeliveryResult(false, "§cУ режимі творчості або спостерігача здавати контракти заборонено.");
+            return new DeliveryResult(false, "§cУ цьому режимі здавати контракти заборонено.");
         }
+        try {
+            if (!recoverDelivery(player)) {
+                return new DeliveryResult(false, "§eЗвільніть місце для попередньої винагороди й клацніть знову.");
+            }
+            return startDelivery(player, contract, now);
+        } catch (RuntimeException error) {
+            org.bukkit.Bukkit.getLogger().log(java.util.logging.Level.WARNING, "YMCAdventure: delivery recovery needed", error);
+            return new DeliveryResult(false, "§cЗапис поставки не завершено. Статус перевіриться при повторній спробі або вході.");
+        }
+    }
+
+    private DeliveryResult startDelivery(Player player, ContractDef contract, Instant now) {
         UUID uuid = player.getUniqueId();
-        long nowUtc = now.getEpochSecond();
+        long time = now.getEpochSecond();
+        long wait = secondsUntilReady(uuid, contract, time);
+        if (wait == Long.MAX_VALUE) return new DeliveryResult(false, "§7Ти вже виконав це завдання.");
+        if (wait > 0) return new DeliveryResult(false, "§eПерерва ще ~" + duration(wait) + ".");
 
-        // Перевірка cooldown
-        long wait = secondsUntilReady(uuid, contract, nowUtc);
-        if (wait == Long.MAX_VALUE) {
-            return new DeliveryResult(false, "§7Ти вже виконав це завдання.");
-        }
-        if (wait > 0) {
-            return new DeliveryResult(false, "§eПерерва ще ~" + duration(wait) + ".");
-        }
-
-        // Експедиція: спершу треба дістатися цілі
+        PlayerInventory inventory = player.getInventory();
+        ItemStack[] before = copyContents(inventory.getStorageContents());
+        ItemStack[] charged = copyContents(before);
+        List<DeliveryLine> lines = new ArrayList<>();
+        int resetGoal = 0;
         if ("EXPEDITION".equals(contract.type())) {
-            boolean reached = persistence.loadQuestProgress(uuid, contract.id())
-                    .map(PersistenceManager.QuestProgressRecord::completed).orElse(false);
-            if (!reached) {
+            if (!persistence.loadQuestProgress(uuid, contract.id())
+                    .map(PersistenceManager.QuestProgressRecord::completed).orElse(false)) {
                 return new DeliveryResult(false, expeditionHint(player, contract.site()));
             }
-            persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
-                    uuid, contract.id(), 0, 1, false, "[]", nowUtc));
+            resetGoal = 1;
         } else if ("HUNT".equals(contract.type())) {
-            int huntGoal = contract.requirements().stream().mapToInt(ContractDef.Requirement::huntHostiles).sum();
-            Optional<PersistenceManager.QuestProgressRecord> qp = persistence.loadQuestProgress(uuid, contract.id());
-            int cur = qp.map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
-            if (cur < huntGoal) {
-                return new DeliveryResult(false, "§eПрогрес полювання: §f" + cur + " / " + huntGoal + "§e ворожих мобів біля поселення.");
+            resetGoal = contract.huntGoal();
+            int current = persistence.loadQuestProgress(uuid, contract.id())
+                    .map(PersistenceManager.QuestProgressRecord::progress).orElse(0);
+            if (current < resetGoal) {
+                return new DeliveryResult(false, "§eПрогрес полювання: §f" + current + " / " + resetGoal);
             }
-            // Скидаємо лічильник для повторного циклу
-            persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
-                    uuid, contract.id(), 0, huntGoal, true, "[]", nowUtc
-            ));
         } else {
-            // Перевіряємо наявність усіх потрібних предметів (атомарно перед вилученням)
-            PlayerInventory inv = player.getInventory();
             for (ContractDef.Requirement req : contract.requirements()) {
-                int have = countMatching(inv, req);
-                if (have < req.amount()) {
-                    String hint = (!INVOICE.equals(req.material()) && countByMaterial(inv, req) > have)
-                            ? " §8(зачаровані, пошкоджені й квестові речі не приймаються)"
-                            : "";
-                    return new DeliveryResult(false,
-                            "§cБракує предметів: §f" + label(req)
-                                    + " §7(" + have + " / " + req.amount() + ")" + hint);
+                int taken = removeMatching(charged, req);
+                if (taken < req.amount()) {
+                    String hint = !INVOICE.equals(req.material()) && countByMaterial(inventory, req) > taken
+                            ? " §8(зачаровані, пошкоджені й квестові речі не приймаються)" : "";
+                    return new DeliveryResult(false, "§cБракує предметів: §f" + label(req)
+                            + " §7(" + taken + " / " + req.amount() + ")" + hint);
                 }
-            }
-            // Вилучаємо предмети
-            for (ContractDef.Requirement req : contract.requirements()) {
-                removeMatching(inv, req, req.amount());
-                persistence.appendLedger(
-                        nowUtc, eventId, settlementId, "contracts", uuid,
-                        req.isTag() ? req.materialTag() : req.material(),
-                        contract.category().toLowerCase(), req.amount(), contract.id()
-                );
+                lines.add(new DeliveryLine(req.isTag() ? req.materialTag() : req.material(), req.amount()));
             }
         }
 
-        // Записуємо виконання та оновлюємо приховані запаси/прогрес поселення
-        persistence.recordPlayerSeen(uuid, player.getName(), nowUtc);
-        persistence.recordContractCompletion(eventId, contract.id(), uuid, 1, nowUtc);
-        applySettlementEffect(contract);
+        var plan = new DeliveryPlan(contract.id(), contract.category(), player.getName(), time,
+                lines, contract.storageEffects(), contract.progressEffects(), contract.rewards(), resetGoal);
+        var delivery = new PersistenceManager.PendingDelivery(eventId, uuid, UUID.randomUUID().toString(),
+                JsonMini.toJson(plan), false);
+        persistence.prepareDelivery(delivery);
+        try {
+            inventory.setStorageContents(charged);
+            writeReceipt(player, delivery.id());
+            player.saveData();
+            commitDelivery(delivery, plan);
+        } catch (RuntimeException error) {
+            try {
+                var current = persistence.pendingDelivery(eventId, uuid).orElseThrow();
+                if (current.id().equals(delivery.id()) && !current.committed()) {
+                    inventory.setStorageContents(before);
+                    writeReceipt(player, null);
+                    player.saveData();
+                    persistence.clearDelivery(delivery);
+                    return new DeliveryResult(false, "§cЗапис поставки не вдався. Предмети та прогрес збережено.");
+                }
+            } catch (RuntimeException recoveryError) {
+                error.addSuppressed(recoveryError);
+            }
+            throw error;
+        }
+        boolean paid = recoverDelivery(player);
+        return new DeliveryResult(true, paid ? "§a✦ Контракт «" + contract.titleUk() + "» виконано!"
+                : "§a✦ Контракт виконано. Винагорода чекає на вільне місце в інвентарі.");
+    }
 
-        // Видаємо горизонтальні / базові винагороди
-        rewardManager.grantContractRewards(player, contract);
-        return new DeliveryResult(true, "§a✦ Контракт «" + contract.titleUk() + "» виконано! Дякуємо за допомогу поселенню.");
+    void commitDelivery(PersistenceManager.PendingDelivery delivery, DeliveryPlan plan) {
+        UUID uuid = delivery.player();
+        persistence.commitDelivery(delivery, () -> {
+            if (plan.resetGoal() > 0) {
+                persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
+                        uuid, plan.contractId(), 0, plan.resetGoal(), false, "[]", plan.time()));
+            }
+            for (DeliveryLine line : plan.lines()) {
+                persistence.appendLedger(plan.time(), eventId, settlementId, "contracts", uuid,
+                        line.item(), plan.category().toLowerCase(java.util.Locale.ROOT), line.amount(), plan.contractId());
+            }
+            persistence.recordPlayerSeen(uuid, plan.playerName(), plan.time());
+            persistence.recordContractCompletion(eventId, plan.contractId(), uuid, 1, plan.time());
+            applySettlementEffect(plan.stock(), plan.progress());
+        });
+    }
+
+    static Recovery recoveryAction(PersistenceManager.PendingDelivery delivery, String receipt) {
+        if (delivery.committed() && (delivery.id() + ":paid").equals(receipt)) return Recovery.FINISH;
+        if (delivery.id().equals(receipt)) return delivery.committed() ? Recovery.PAY : Recovery.COMMIT;
+        return delivery.committed() ? Recovery.INCONSISTENT : Recovery.CANCEL;
+    }
+
+    public boolean recoverDelivery(Player player) {
+        var delivery = persistence.pendingDelivery(eventId, player.getUniqueId()).orElse(null);
+        if (delivery == null) return true;
+        String receipt = player.getPersistentDataContainer().get(RECEIPT, PersistentDataType.STRING);
+        Recovery action = recoveryAction(delivery, receipt);
+        switch (action) {
+            case CANCEL -> persistence.clearDelivery(delivery);
+            case FINISH -> {
+                player.saveData();
+                persistence.clearDelivery(delivery);
+            }
+            case INCONSISTENT -> throw new IllegalStateException("Missing player receipt for committed delivery " + delivery.id());
+            case COMMIT, PAY -> {
+                DeliveryPlan plan = JsonMini.read(delivery.payload(), DeliveryPlan.class);
+                if (action == Recovery.COMMIT) {
+                    player.saveData();
+                    commitDelivery(delivery, plan);
+                }
+                PlayerInventory inventory = player.getInventory();
+                ItemStack[] paid = copyContents(inventory.getStorageContents());
+                for (var reward : plan.rewards()) {
+                    Material material = Material.matchMaterial(reward.material());
+                    if (material != null && reward.amount() > 0
+                            && !addReward(paid, new ItemStack(material), reward.amount(), inventory.getMaxStackSize())) return false;
+                }
+                inventory.setStorageContents(paid);
+                writeReceipt(player, delivery.id() + ":paid");
+                player.saveData();
+                persistence.clearDelivery(delivery);
+            }
+        }
+        return true;
+    }
+
+    private static void writeReceipt(Player player, String receipt) {
+        var data = player.getPersistentDataContainer();
+        if (receipt == null) data.remove(RECEIPT);
+        else data.set(RECEIPT, PersistentDataType.STRING, receipt);
+    }
+
+    private static ItemStack[] copyContents(ItemStack[] contents) {
+        ItemStack[] copy = contents.clone();
+        for (int i = 0; i < copy.length; i++) if (copy[i] != null) copy[i] = copy[i].clone();
+        return copy;
+    }
+
+    private static boolean addReward(ItemStack[] slots, ItemStack item, int remaining, int inventoryLimit) {
+        int limit = Math.min(item.getMaxStackSize(), inventoryLimit);
+        for (ItemStack slot : slots) {
+            if (remaining == 0) return true;
+            if (slot == null || !slot.isSimilar(item)) continue;
+            int add = Math.min(Math.max(0, limit - slot.getAmount()), remaining);
+            slot.setAmount(slot.getAmount() + add);
+            remaining -= add;
+        }
+        for (int i = 0; i < slots.length && remaining > 0; i++) {
+            if (slots[i] != null && !slots[i].getType().isAir()) continue;
+            int add = Math.min(limit, remaining);
+            slots[i] = item.asQuantity(add);
+            remaining -= add;
+        }
+        return remaining == 0;
     }
 
     /** 0 = можна здавати; {@code Long.MAX_VALUE} = разове й уже виконане. */
@@ -182,21 +288,43 @@ public final class DeliveryManager {
         return next;
     }
 
-    public boolean recordFragment(UUID playerUuid, String fragmentId, int totalGoal, Instant now) {
-        long nowUtc = now.getEpochSecond();
-        Optional<PersistenceManager.QuestProgressRecord> curOpt = persistence.loadQuestProgress(playerUuid, "a_forgotten_history");
-        Set<String> found = curOpt.map(r -> JsonMini.readStringSet(r.fragmentsJson()))
-                .orElseGet(java.util.LinkedHashSet::new);
-        boolean added = found.add(fragmentId);
-        if (!added) return false;
-        boolean done = found.size() >= totalGoal;
-        persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(
-                playerUuid, "a_forgotten_history", found.size(), totalGoal, done, JsonMini.toJson(found), nowUtc
-        ));
-        return true;
+    public record DiaryResult(boolean personalAdded, boolean personalComplete, boolean sharedAdded, boolean sharedComplete) {}
+
+    public DiaryResult recordFragment(UUID playerUuid, String fragmentId, int totalGoal, Instant now, ContractDef diaryQuest) {
+        return persistence.transaction(() -> {
+            long time = now.getEpochSecond();
+            var settlement = persistence.loadSettlement(settlementId).orElseThrow();
+            var progress = JsonMini.readIntMap(settlement.phaseProgressJson());
+            var found = persistence.loadQuestProgress(playerUuid, "a_forgotten_history")
+                    .map(r -> JsonMini.readStringSet(r.fragmentsJson())).orElseGet(java.util.LinkedHashSet::new);
+            boolean personalAdded = found.add(fragmentId);
+            boolean personalComplete = personalAdded && found.size() == totalGoal;
+            if (personalAdded) {
+                persistence.saveQuestProgress(new PersistenceManager.QuestProgressRecord(playerUuid,
+                        "a_forgotten_history", found.size(), totalGoal, personalComplete, JsonMini.toJson(found), time));
+                persistence.recordStoryContribution(eventId, "story:diary", playerUuid, time);
+            }
+
+            boolean sharedAdded = progress.putIfAbsent("diary:" + fragmentId, 1) == null;
+            boolean sharedComplete = sharedAdded
+                    && progress.keySet().stream().filter(key -> key.startsWith("diary:")).count() == totalGoal;
+            if (sharedComplete) progress.merge("remnants_of_the_past", 5, Integer::sum);
+            if (sharedAdded) {
+                persistence.saveSettlement(new PersistenceManager.SettlementRecord(settlement.settlementId(),
+                        settlement.name(), settlement.world(), settlement.centerX(), settlement.centerY(), settlement.centerZ(),
+                        settlement.discovered(), settlement.discoveredUtc(), settlement.discoveredByUuid(),
+                        settlement.storageJson(), JsonMini.toJson(progress), settlement.unlockedNpcsJson(), settlement.placedInitial()));
+            }
+            if (personalComplete && diaryQuest != null) applySettlementEffect(diaryQuest);
+            return new DiaryResult(personalAdded, personalComplete, sharedAdded, sharedComplete);
+        });
     }
 
     public void applySettlementEffect(ContractDef contract) {
+        applySettlementEffect(contract.storageEffects(), contract.progressEffects());
+    }
+
+    private void applySettlementEffect(Map<String, Integer> stockEffects, Map<String, Integer> progressEffects) {
         PersistenceManager.SettlementRecord cur = persistence.loadSettlement(settlementId).orElse(
                 new PersistenceManager.SettlementRecord(settlementId, null, "adventure",
                         null, null, null, false, null, null, "{}", "{}", "[]", false)
@@ -204,10 +332,10 @@ public final class DeliveryManager {
         Map<String, Integer> storage = new LinkedHashMap<>(JsonMini.readIntMap(cur.storageJson()));
         Map<String, Integer> progress = new LinkedHashMap<>(JsonMini.readIntMap(cur.phaseProgressJson()));
 
-        contract.storageEffects().forEach((k, v) -> storage.merge(k, v, Integer::sum));
-        contract.progressEffects().forEach((k, v) -> progress.merge(k, v, Integer::sum));
+        stockEffects.forEach((k, v) -> storage.merge(k, v, Integer::sum));
+        progressEffects.forEach((k, v) -> progress.merge(k, v, Integer::sum));
         // Накопичувальний облік доставок: склад витрачається на будівництво, а квота — ні
-        contract.storageEffects().forEach((k, v) ->
+        stockEffects.forEach((k, v) ->
                 progress.merge(ResourceEconomy.DELIVERED_PREFIX + k, v, Integer::sum));
 
         persistence.saveSettlement(new PersistenceManager.SettlementRecord(
@@ -255,6 +383,9 @@ public final class DeliveryManager {
         String id = req.isTag() ? req.materialTag() : req.material();
         if (INVOICE.equals(id)) return "накладна зі складу";
         if (COOKED_FOOD.equals(id)) return "смажене м'ясо чи риба";
+        if ("minecraft:logs".equals(id)) return "колоди";
+        if ("minecraft:wool".equals(id)) return "вовна";
+        if ("minecraft:planks".equals(id)) return "дошки";
         return id.replace("minecraft:", "");
     }
 
@@ -305,9 +436,8 @@ public final class DeliveryManager {
         return total;
     }
 
-    private void removeMatching(PlayerInventory inv, ContractDef.Requirement req, int amount) {
-        int remaining = amount;
-        ItemStack[] contents = inv.getStorageContents();
+    private int removeMatching(ItemStack[] contents, ContractDef.Requirement req) {
+        int remaining = req.amount();
         for (int i = 0; i < contents.length && remaining > 0; i++) {
             ItemStack item = contents[i];
             if (item == null || !matchesItem(item, req)) continue;
@@ -319,7 +449,7 @@ public final class DeliveryManager {
             }
             remaining -= take;
         }
-        inv.setStorageContents(contents);
+        return req.amount() - remaining;
     }
 
     public static NamespacedKey keyOf(String s) {
