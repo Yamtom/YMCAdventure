@@ -39,6 +39,14 @@ public final class ResourceEconomy {
         return cost.entrySet().stream().allMatch(e -> storage.getOrDefault(e.getKey(), 0) >= e.getValue());
     }
 
+    /** Міра нестачі словами замість чисел: відносно квоти поточної фази. */
+    public static String amountWord(int left, int phaseQuota) {
+        double share = phaseQuota > 0 ? (double) left / phaseQuota : 1.0;
+        if (share > 0.66) return "ще багато";
+        if (share > 0.33) return "ще близько половини";
+        return "вже небагато";
+    }
+
     /**
      * Чого ще бракує: сума квот усіх пройдених і поточної фаз мінус усе доставлене за подію
      * (надлишок із попередніх фаз зараховується далі).

@@ -24,6 +24,7 @@ import org.bukkit.persistence.PersistentDataType;
 import me.yamtom.ymcadventure.core.EventConfig;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
+import me.yamtom.ymcadventure.npcs.DialogueManager;
 
 /**
  * Видача базових винагород за контракти та горизонтальних пам'ятних нагород:
@@ -196,6 +197,22 @@ public final class RewardManager {
     public static boolean isInvoice(ItemStack item) {
         return item != null && item.hasItemMeta()
                 && item.getItemMeta().getPersistentDataContainer().has(INVOICE_KEY, PersistentDataType.BYTE);
+    }
+
+    /** Нагорода за всі фрагменти щоденника: вони разом в одній книзі. */
+    public ItemStack createPastChronicle(List<DialogueManager.FragmentDef> fragments) {
+        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+        BookMeta meta = (BookMeta) book.getItemMeta();
+        meta.title(Component.text("Хроніка минулого"));
+        meta.author(Component.text("Колишні мешканці"));
+        List<Component> pages = new ArrayList<>();
+        pages.add(Component.text("ХРОНІКА МИНУЛОГО\n\nТри записи знову разом. Тепер історію форпосту є кому пам'ятати."));
+        for (DialogueManager.FragmentDef f : fragments) {
+            pages.add(Component.text(f.title() + "\n\n" + f.text()));
+        }
+        meta.pages(pages);
+        book.setItemMeta(meta);
+        return book;
     }
 
     public ItemStack createLoreBook(String title, String author, String text) {

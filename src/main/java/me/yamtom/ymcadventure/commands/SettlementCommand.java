@@ -94,7 +94,8 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
         } else {
             sender.sendMessage("§7Форпост ще чекає на першого першопрохідця.");
         }
-        sender.sendMessage("§8Підкоманди: /settlement journal · /settlement rewards · /settlement vote <назва>");
+        sender.sendMessage("§8Підкоманди: /settlement journal · /settlement rewards"
+                + (state.lifecycleState() == EventLifecycleState.ACTIVE ? " · /settlement vote <назва>" : ""));
     }
 
     private void showJournal(CommandSender sender) {
@@ -182,6 +183,15 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
     private void handleVote(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage("Ця команда доступна лише для гравців.");
+            return;
+        }
+        EventLifecycleState lifecycle = persistence.loadEventState(module.id())
+                .map(PersistenceManager.EventStateRecord::lifecycleState).orElse(EventLifecycleState.SCHEDULED);
+        if (lifecycle == EventLifecycleState.EPILOGUE || lifecycle == EventLifecycleState.PERSISTENT) {
+            String chosen = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID)
+                    .map(PersistenceManager.SettlementRecord::name).orElse(null);
+            player.sendMessage("§eГолосування завершено"
+                    + (chosen == null || chosen.isBlank() ? "." : ": поселення називається §f«" + chosen + "»§e."));
             return;
         }
         if (args.length < 2) {

@@ -17,6 +17,15 @@ class ResourceEconomyTest {
     private static final String DIR = "/events/first_settlement/";
 
     @Test
+    void shortageIsDescribedInWords() {
+        assertEquals("ще багато", ResourceEconomy.amountWord(90, 100));
+        assertEquals("ще багато", ResourceEconomy.amountWord(250, 100));
+        assertEquals("ще близько половини", ResourceEconomy.amountWord(50, 100));
+        assertEquals("вже небагато", ResourceEconomy.amountWord(10, 100));
+        assertEquals("ще багато", ResourceEconomy.amountWord(5, 0));
+    }
+
+    @Test
     void stageCostsNeverExceedPhaseQuota() {
         Map<String, Integer> quota = Map.of("timber", 100, "wool", 5);
         Map<String, Integer> cost = ResourceEconomy.stageCost(quota, 4, 3);

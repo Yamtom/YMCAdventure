@@ -91,6 +91,9 @@ public final class FirstSettlementModule implements EventModule, Listener {
     private ConstructionQueue constructionQueue;
     private SettlementLocator locator;
 
+    private static final String VOTE_INVITE = "§6§l[Перше поселення] §eПоселенню час дати назву! "
+            + "Пропонуйте свою: §f/settlement vote <назва>§e. Голоси приймаються до 3 лютого.";
+
     private static final Map<String, String> RESOURCE_NAMES_UK = Map.of(
             "timber", "деревини", "stone", "каменю", "food", "їжі",
             "iron", "заліза", "wool", "вовни", "coal", "вугілля");
@@ -251,6 +254,13 @@ public final class FirstSettlementModule implements EventModule, Listener {
             onPhaseEnter(next, now);
             state = persistence.loadEventState(id()).orElse(state);
         }
+
+        if (state.lifecycleState() == EventLifecycleState.ACTIVE) {
+            announceStall(state.currentPhaseId(), now);
+            announceNameVote(now);
+        }
+        // Позначки вище могли змінити запис поселення
+        settlement = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(settlement);
 
         if (settlement.discovered()) {
             // Планування розблокованих проєктів, що ще не завершені
@@ -487,6 +497,58 @@ public final class FirstSettlementModule implements EventModule, Listener {
     }
 
     /** Ставить у чергу наступні стадії розблокованих споруд, якщо на складі є ресурси. */
+    /** «деревини (ще багато), їжі (вже небагато)» або порожній рядок. */
+    private String describeMissing(String phaseId, Map<String, Integer> progress) {
+        Map<String, Integer> quota = quotaFor(phaseManager.byId(phaseId).orElse(phaseManager.firstPhase()));
+        return missingResources(phaseId, progress).entrySet().stream()
+                .map(e -> RESOURCE_NAMES_UK.getOrDefault(e.getKey(), e.getKey()) + " ("
+                        + ResourceEconomy.amountWord(e.getValue(), quota.getOrDefault(e.getKey(), 0)) + ")")
+                .collect(Collectors.joining(", "));
+    }
+
+    /** Раз на добу пояснює, чому нова віха не настала, хоча її дата вже прийшла. */
+    private void announceStall(String phaseId, Instant now) {
+        PhaseDef next = phaseManager.nextPhase(phaseId).orElse(null);
+        if (next == null || next.isEpilogue() || !phaseManager.isCalendarOpen(next, now)
+                || Bukkit.getOnlinePlayers().isEmpty()) return;
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (set == null) return;
+        int today = (int) java.time.LocalDate.ofInstant(now, config.timezone()).toEpochDay();
+        if (!markOnce(set, "stall:" + phaseId, today)) return;
+
+        String lacking = describeMissing(phaseId, JsonMini.readIntMap(set.phaseProgressJson()));
+        String reason = !set.discovered() ? "покинутий форпост ще не знайдено."
+                : !lacking.isEmpty() ? "бракує: " + lacking + "."
+                : "першопрохідцям ще є що робити: виконуйте доручення мешканців і шукайте записи.";
+        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §eЧас нової віхи настав, але " + reason));
+    }
+
+    /** Оголошує голосування за назву, коли настає дата заснування, навіть якщо етапи відстають. */
+    private void announceNameVote(Instant now) {
+        if (!isNameVoteAnnounceable(now) || Bukkit.getOnlinePlayers().isEmpty()) return;
+        PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+        if (set != null && set.discovered() && markOnce(set, "vote_announced", 1)) {
+            Bukkit.broadcast(Component.text(VOTE_INVITE));
+        }
+    }
+
+    private boolean isNameVoteAnnounceable(Instant now) {
+        return phaseManager.byId("foundation").map(p -> phaseManager.isCalendarOpen(p, now)).orElse(false);
+    }
+
+    /** Записує позначку; {@code false}, якщо там уже те саме значення. */
+    private boolean markOnce(PersistenceManager.SettlementRecord set, String key, int value) {
+        Map<String, Integer> progress = new LinkedHashMap<>(JsonMini.readIntMap(set.phaseProgressJson()));
+        if (Integer.valueOf(value).equals(progress.put(key, value))) return false;
+        persistence.saveSettlement(new PersistenceManager.SettlementRecord(
+                set.settlementId(), set.name(), set.world(),
+                set.centerX(), set.centerY(), set.centerZ(),
+                set.discovered(), set.discoveredUtc(), set.discoveredByUuid(),
+                set.storageJson(), JsonMini.toJson(progress), set.unlockedNpcsJson(), set.placedInitial()
+        ));
+        return true;
+    }
+
     private void scheduleConstruction(int upToOrder, Instant now) {
         for (PhaseDef p : phaseManager.allPhases()) {
             // Епілог перелічує всі споруди, але платяться вони з бюджету фази, що їх відкрила
@@ -553,10 +615,9 @@ public final class FirstSettlementModule implements EventModule, Listener {
         // Дієгетична підказка без чисел: що саме гальмує поселення
         Map<String, Integer> progress = settlement == null
                 ? Map.of() : JsonMini.readIntMap(settlement.phaseProgressJson());
-        Set<String> lacking = missingResources(phaseId, progress).keySet();
+        String lacking = describeMissing(phaseId, progress);
         if (!lacking.isEmpty()) {
-            player.sendMessage("§7Поселенню ще бракує: §f" + lacking.stream()
-                    .map(k -> RESOURCE_NAMES_UK.getOrDefault(k, k)).collect(Collectors.joining(", ")));
+            player.sendMessage("§7Поселенню ще бракує: §f" + lacking);
         }
 
         // Якщо є доступні контракти для цього NPC — відкриваємо Bedrock-безпечну дошку
@@ -746,6 +807,12 @@ public final class FirstSettlementModule implements EventModule, Listener {
             Bukkit.getScheduler().runTaskLater(plugin, () -> giveStarterLetter(player), 80L);
         }
 
+        if (state == EventLifecycleState.ACTIVE && isNameVoteAnnounceable(now)) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline()) player.sendMessage(VOTE_INVITE);
+            }, 120L);
+        }
+
         if (state == EventLifecycleState.PERSISTENT) {
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (!player.isOnline()) return;
@@ -887,6 +954,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
                     if (persistence.loadQuestProgress(player.getUniqueId(), "a_forgotten_history")
                             .map(PersistenceManager.QuestProgressRecord::completed).orElse(false)) {
                         contractManager.byId("a_forgotten_history").ifPresent(deliveryManager::applySettlementEffect);
+                        rewardManager.giveOrDrop(player, rewardManager.createPastChronicle(frags));
                         player.sendMessage("§a✦ Усі фрагменти щоденника зібрано! Історія форпосту відновлена.");
                     }
                 }
