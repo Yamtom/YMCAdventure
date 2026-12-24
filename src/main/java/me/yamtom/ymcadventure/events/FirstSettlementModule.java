@@ -569,7 +569,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
     private void triggerDiscovery(Player player, PersistenceManager.SettlementRecord settlement, Instant now) {
         String sid = SettlementState.DEFAULT_SETTLEMENT_ID;
         Map<String, Integer> progress = new LinkedHashMap<>(JsonMini.readIntMap(settlement.phaseProgressJson()));
-        // Решту 5 очок етапу дає перший прочитаний запис (див. recordFirstDecipheredNote)
+        // Решту 5 очок етапу дає зібраний щоденник (див. recordDiaryFragment)
         progress.merge("remnants_of_the_past", 10, Integer::sum);
 
         persistence.saveSettlement(new PersistenceManager.SettlementRecord(
@@ -599,21 +599,29 @@ public final class FirstSettlementModule implements EventModule, Listener {
         Bukkit.broadcast(Component.text("§7Колишні мешканці лишили записи. Пошукайте їх у скринях і бочках біля криниці, вежі та складу."));
     }
 
-    /** Друга умова першого етапу: хоча б один прочитаний запис на весь сервер. */
-    private void recordFirstDecipheredNote(Player player) {
+    /** Додає фрагмент до спільного щоденника; {@code true} лише тоді, коли він щойно став повним. */
+    static boolean completesDiary(Map<String, Integer> progress, String fragId, int total) {
+        if (progress.putIfAbsent("diary:" + fragId, 1) != null) return false;
+        return progress.keySet().stream().filter(k -> k.startsWith("diary:")).count() == total;
+    }
+
+    /** Друга мета першого етапу: сервер спільно збирає всі фрагменти щоденника. */
+    private void recordDiaryFragment(Player player, String fragId, int total) {
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
         if (set == null) return;
         Map<String, Integer> progress = new LinkedHashMap<>(JsonMini.readIntMap(set.phaseProgressJson()));
-        if (progress.putIfAbsent("record_deciphered", 1) != null) return;
-        progress.merge("remnants_of_the_past", 5, Integer::sum);
+        if (progress.containsKey("diary:" + fragId)) return;
+        boolean complete = completesDiary(progress, fragId, total);
+        if (complete) progress.merge("remnants_of_the_past", 5, Integer::sum);
         persistence.saveSettlement(new PersistenceManager.SettlementRecord(
                 set.settlementId(), set.name(), set.world(),
                 set.centerX(), set.centerY(), set.centerZ(),
                 set.discovered(), set.discoveredUtc(), set.discoveredByUuid(),
                 set.storageJson(), JsonMini.toJson(progress), set.unlockedNpcsJson(), set.placedInitial()
         ));
-        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §f" + player.getName()
-                + " §eпрочитав перший запис колишніх мешканців. Хроніку відкрито!"));
+        Bukkit.broadcast(Component.text("§6§l[Перше поселення] §f" + player.getName() + (complete
+                ? " §eзнайшов останній запис. Щоденник форпосту зібрано!"
+                : " §eзнайшов запис колишніх мешканців. Щоденник ще неповний.")));
     }
 
     private void giveInvoiceIfNeeded(Player player) {
@@ -709,8 +717,13 @@ public final class FirstSettlementModule implements EventModule, Listener {
         // Позначка про лист живе в записі активності гравця, тож запис має існувати
         persistence.recordPlayerSeen(player.getUniqueId(), player.getName(), Instant.now().getEpochSecond());
         DialogueManager.LetterDef letter = dialogueManager.starterLetter();
+        World world = getEventWorld();
+        if (world == null) return;
+        Location spawn = world.getSpawnLocation();
+        String direction = RewardManager.direction(
+                set.centerX() - spawn.getBlockX(), set.centerZ() - spawn.getBlockZ());
         rewardManager.giveOrDrop(player, rewardManager.createStarterLetter(
-                set.centerX(), set.centerZ(), letter.title(), letter.author(), letter.pages()));
+                direction, letter.title(), letter.author(), letter.pages()));
         persistence.markStarterLetterGiven(player.getUniqueId());
         player.sendMessage("§6[Перше поселення] §eУ вашому інвентарі з'явився §f«" + letter.title() + "»§e!");
         player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.8f, 1.0f);
@@ -862,7 +875,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
                 String fragId = "frag_" + (i + 1);
                 boolean added = deliveryManager.recordFragment(player.getUniqueId(), fragId, frags.size(), Instant.now());
                 if (added) {
-                    recordFirstDecipheredNote(player);
+                    recordDiaryFragment(player, fragId, frags.size());
                     DialogueManager.FragmentDef def = frags.get(i);
                     rewardManager.giveOrDrop(player, rewardManager.createLoreBook(def.title(), "Колишній мешканець", def.text()));
                     player.sendMessage("§6✦ Знайдено: §f" + def.title());

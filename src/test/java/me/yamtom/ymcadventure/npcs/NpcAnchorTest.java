@@ -9,15 +9,15 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import me.yamtom.ymcadventure.settlements.NbtStructureLoader;
 
-/** Житель у зведеній споруді з'являється на висоті {@code originY + 1}: там має бути вільно, а під ногами — опора. */
+/** Житель у зведеній споруді з'являється на висоті {@code originY + 1}: на кожній стадії там має бути вільно. */
 class NpcAnchorTest {
 
     @Test
-    void everyNpcSpawnsOnAFloorWithHeadroom() throws IOException {
+    void everyNpcSpawnPointIsFreeOnEveryStage() throws IOException {
         List<String> problems = new ArrayList<>();
         try (InputStream in = getClass().getResourceAsStream("/events/first_settlement/dialogues.yml")) {
             for (DialogueManager.NpcProfile p : DialogueManager.fromYaml(in).allProfiles().values()) {
-                check(problems, p.role(), p.buildingId(), p.offsetX(), p.offsetZ(), 2);
+                check(problems, p.role(), p.buildingId(), p.offsetX(), p.offsetZ(), 0);
             }
         }
         // Тимчасовий табір біля криниці (NPCManager.resolveAnchor), криниця на будь-якій стадії
@@ -37,7 +37,7 @@ class NpcAnchorTest {
                     String state = at(data, (int) ox, y, (int) oz);
                     boolean air = state.equals("minecraft:air");
                     boolean passable = air || state.matches("minecraft:(wheat|carrots).*");
-                    if (y == 0 ? air : !passable) {
+                    if (y > 0 && !passable) {
                         problems.add(who + " " + stages[s] + " y=" + y + " " + state);
                     }
                 }

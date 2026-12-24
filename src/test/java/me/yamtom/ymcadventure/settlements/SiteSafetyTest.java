@@ -23,8 +23,12 @@ class SiteSafetyTest {
 
     @Test
     void starterLetterGivesOnlyTheNeighbourhood() {
-        assertEquals(-600, me.yamtom.ymcadventure.contracts.RewardManager.approximate(-560));
-        assertEquals(100, me.yamtom.ymcadventure.contracts.RewardManager.approximate(144));
+        var dir = (java.util.function.BiFunction<Integer, Integer, String>)
+                me.yamtom.ymcadventure.contracts.RewardManager::direction;
+        assertEquals("захід", dir.apply(-560, 144));
+        assertEquals("північ", dir.apply(0, -500));
+        assertEquals("південний схід", dir.apply(300, 300));
+        assertEquals("північний захід", dir.apply(-300, -300));
     }
 
     @Test

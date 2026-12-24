@@ -93,19 +93,23 @@ public final class RewardManager {
         return granted;
     }
 
-    /** Лист указує лише околицю (крок 100 блоків), щоб форпост іще треба було пошукати. */
-    public static int approximate(int coordinate) {
-        return Math.round(coordinate / 100.0f) * 100;
+    private static final String[] DIRECTIONS = {"північ", "північний схід", "схід", "південний схід",
+            "південь", "південний захід", "захід", "північний захід"};
+
+    /** Сторона світу для зсуву від спавну: північ — це {@code -Z}, схід — {@code +X}. */
+    public static String direction(int dx, int dz) {
+        double degrees = Math.toDegrees(Math.atan2(dx, -dz));
+        return DIRECTIONS[Math.floorMod(Math.round((float) (degrees / 45.0)), 8)];
     }
 
-    public ItemStack createStarterLetter(int x, int z, String title, String author, List<String> pages) {
+    public ItemStack createStarterLetter(String direction, String title, String author, List<String> pages) {
         ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
         BookMeta meta = (BookMeta) book.getItemMeta();
         meta.title(Component.text(title));
         meta.author(Component.text(author));
         List<Component> compPages = new ArrayList<>();
         for (String p : pages) {
-            compPages.add(Component.text(p.replace("{x}", "близько " + approximate(x)).replace("{z}", "близько " + approximate(z))));
+            compPages.add(Component.text(p.replace("{direction}", direction)));
         }
         meta.pages(compPages);
         book.setItemMeta(meta);
