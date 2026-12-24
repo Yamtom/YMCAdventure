@@ -37,7 +37,6 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.plugin.java.JavaPlugin;
 import me.yamtom.ymcadventure.contracts.ContractDef;
@@ -189,6 +188,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
                 this::handleNpcClick);
 
         Bukkit.getPluginManager().registerEvents(this, plugin);
+        Bukkit.getScheduler().runTaskTimer(plugin, this::pollPlayers, 10L, 10L);
         Bukkit.getPluginManager().registerEvents(contractGui, plugin);
         Bukkit.getPluginManager().registerEvents(npcManager, plugin);
     }
@@ -838,31 +838,33 @@ public final class FirstSettlementModule implements EventModule, Listener {
         }
     }
 
-    @EventHandler
-    public void onPlayerMove(PlayerMoveEvent event) {
-        if (event.getTo() == null) return;
-        if (event.getFrom().getBlockX() == event.getTo().getBlockX()
-                && event.getFrom().getBlockZ() == event.getTo().getBlockZ()) {
-            return;
-        }
+    /**
+     * Перевіряє положення гравців двічі на секунду. {@code PlayerMoveEvent} не годиться:
+     * верхи чи в човні він не спрацьовує, а на кожен крок читав би базу двічі.
+     */
+    private void pollPlayers() {
         if (!isEventRunning()) return;
-        World world = event.getTo().getWorld();
-        if (world == null || !world.getName().equalsIgnoreCase(config.worldName())) return;
+        World world = getEventWorld();
+        if (world == null || world.getPlayers().isEmpty()) return;
 
         PersistenceManager.SettlementRecord set = persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
         if (set == null || set.centerX() == null || set.centerZ() == null) return;
-        if (set.discovered()) {
-            checkExpeditions(event.getPlayer(), event.getTo(), set);
-            return;
-        }
 
-        // Адміністратор, що оглядає місце, не повинен «відкрити» його замість гравців
-        if (!isExploring(event.getPlayer())) return;
-        double dx = event.getTo().getX() - set.centerX();
-        double dz = event.getTo().getZ() - set.centerZ();
         double r = config.discoveryRadius();
-        if (dx * dx + dz * dz <= r * r) {
-            triggerDiscovery(event.getPlayer(), set, Instant.now());
+        for (Player player : world.getPlayers()) {
+            Location at = player.getLocation();
+            if (set.discovered()) {
+                checkExpeditions(player, at, set);
+                continue;
+            }
+            // Адміністратор, що оглядає місце, не повинен «відкрити» його замість гравців
+            if (!isExploring(player)) continue;
+            double dx = at.getX() - set.centerX();
+            double dz = at.getZ() - set.centerZ();
+            if (dx * dx + dz * dz <= r * r) {
+                triggerDiscovery(player, set, Instant.now());
+                return; // далі вже відкрите поселення: перечитаємо на наступній перевірці
+            }
         }
     }
 

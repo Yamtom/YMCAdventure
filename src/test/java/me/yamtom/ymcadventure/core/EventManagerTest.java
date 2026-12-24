@@ -34,10 +34,11 @@ class EventManagerTest {
             Instant afterEnd = cfg.endInstant().plusSeconds(60);
 
             EventManager em = new EventManager(pm, Logger.getLogger("test"), Clock.fixed(beforeStart, ZoneOffset.UTC));
+            EventConfig[] live = {cfg};
             EventModule stub = new EventModule() {
                 @Override public String id() { return cfg.id(); }
                 @Override public String displayName() { return cfg.displayName(); }
-                @Override public EventConfig config() { return cfg; }
+                @Override public EventConfig config() { return live[0]; }
                 @Override public void onRegister() {}
                 @Override public void onActivate(Instant now) {
                     pm.loadEventState(id()).ifPresent(cur -> pm.saveEventState(new PersistenceManager.EventStateRecord(
@@ -58,6 +59,20 @@ class EventManagerTest {
 
             em.register(stub);
             assertEquals(EventLifecycleState.SCHEDULED, pm.loadEventState(cfg.id()).orElseThrow().lifecycleState());
+
+            // Перезавантажений YAML зі стартом в іншу дату має дійти до таймера без перезапуску
+            String yaml;
+            try (InputStream in = getClass().getResourceAsStream("/events/first_settlement/event.yml")) {
+                yaml = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            live[0] = EventConfig.fromYaml(new java.io.ByteArrayInputStream(
+                    yaml.replace("2026-12-25T00:00:00", "2026-12-01T00:00:00")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertNotEquals(cfg.startInstant(), live[0].startInstant());
+            em.refreshSchedule(cfg.id());
+            assertEquals(EventLifecycleState.ACTIVE, pm.loadEventState(cfg.id()).orElseThrow().lifecycleState());
+            live[0] = cfg;
+            em.refreshSchedule(cfg.id());
 
             // Перехід SCHEDULED -> ACTIVE через FORCE_ACTIVE не має затерти lockedScalingJson з onActivate
             em.setOverrideMode(cfg.id(), "FORCE_ACTIVE");

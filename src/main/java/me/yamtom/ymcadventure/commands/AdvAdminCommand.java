@@ -55,6 +55,7 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
             case "event" -> handleEvent(sender, args);
             case "reload" -> {
                 module.reloadConfigs();
+                eventManager.refreshSchedule(module.id());
                 sender.sendMessage("§aКонфігурацію YAML для first_settlement перезавантажено.");
             }
             default -> sender.sendMessage("§eВикористання: /advadmin <status|verify-structures|settlement|construction|event|reload>");

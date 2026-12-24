@@ -51,6 +51,14 @@ public final class EventManager {
         }
     }
 
+    /** Після перезавантаження YAML: таймер тримає копію конфігурації, тож нові дати він бачить лише так. */
+    public void refreshSchedule(String id) {
+        EventModule module = modules.get(id);
+        if (module == null) return;
+        schedulers.put(id, new EventScheduler(module.config(), clock));
+        tickModule(id);
+    }
+
     public EventLifecycleState tickModule(String id) {
         EventModule module = modules.get(id);
         EventScheduler scheduler = schedulers.get(id);
