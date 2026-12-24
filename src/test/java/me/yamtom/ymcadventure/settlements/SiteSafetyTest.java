@@ -10,6 +10,20 @@ import me.yamtom.ymcadventure.contracts.ContractDef;
 class SiteSafetyTest {
 
     @Test
+    void natureDoesNotCountAsAPlayerBlock() {
+        assertTrue(SiteSafety.isNaturalChange("minecraft:farmland", "minecraft:dirt"));
+        assertTrue(SiteSafety.isNaturalChange("minecraft:grass_block", "minecraft:dirt"));
+        assertTrue(SiteSafety.isNaturalChange("minecraft:water", "minecraft:ice"));
+        assertTrue(SiteSafety.isNaturalChange(null, "minecraft:dark_oak_leaves"));
+        assertTrue(SiteSafety.isNaturalChange(null, "minecraft:cornflower"));
+        assertFalse(SiteSafety.isNaturalChange(null, "minecraft:dirt"));
+        assertFalse(SiteSafety.isNaturalChange(null, "minecraft:cobblestone"));
+        assertFalse(SiteSafety.isNaturalChange("minecraft:grass_block", "minecraft:oak_planks"));
+        assertFalse(SiteSafety.isNaturalChange("minecraft:stone", "minecraft:chest"));
+        assertFalse(SiteSafety.isNaturalChange(null, "minecraft:ice"));
+    }
+
+    @Test
     void flagsPlayerBlocksButNotTerrain() {
         for (String s : List.of("oak_planks", "stone_bricks", "glass", "chest", "white_bed", "farmland",
                 "cobblestone", "oak_door", "torch", "stripped_oak_log")) {

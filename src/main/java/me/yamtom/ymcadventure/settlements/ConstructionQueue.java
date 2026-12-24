@@ -477,11 +477,9 @@ public final class ConstructionQueue {
                     String expected = baseline.get(key);
                     Material mat = b.getType();
                     String actual = mat.getKey().toString();
-                    if (expected != null && !expected.equals(actual)) {
-                        if (mat != Material.AIR && !NATURAL_IGNORED_BLOCKS.contains(mat)) {
-                            return Optional.of("сторонній блок на " + position(b));
-                        }
-                    } else if (expected == null && !mat.isAir() && !NATURAL_IGNORED_BLOCKS.contains(mat)) {
+                    boolean changed = expected != null ? !expected.equals(actual) : !mat.isAir();
+                    if (changed && mat != Material.AIR && !NATURAL_IGNORED_BLOCKS.contains(mat)
+                            && !SiteSafety.isNaturalChange(expected, actual)) {
                         return Optional.of("сторонній блок на " + position(b));
                     }
                 }

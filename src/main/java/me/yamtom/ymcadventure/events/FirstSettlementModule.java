@@ -856,6 +856,8 @@ public final class FirstSettlementModule implements EventModule, Listener {
             return;
         }
 
+        // Адміністратор, що оглядає місце, не повинен «відкрити» його замість гравців
+        if (!isExploring(event.getPlayer())) return;
         double dx = event.getTo().getX() - set.centerX();
         double dz = event.getTo().getZ() - set.centerZ();
         double r = config.discoveryRadius();
@@ -864,8 +866,12 @@ public final class FirstSettlementModule implements EventModule, Listener {
         }
     }
 
+    private static boolean isExploring(Player player) {
+        return player.getGameMode() != GameMode.CREATIVE && player.getGameMode() != GameMode.SPECTATOR;
+    }
+
     private void checkExpeditions(Player player, Location to, PersistenceManager.SettlementRecord set) {
-        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) return;
+        if (!isExploring(player)) return;
         String phaseId = null;
         for (ContractDef c : contractManager.allContracts()) {
             ContractDef.Site site = c.site();
@@ -931,7 +937,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
         }
 
         // 3 схованки фрагментів щоденника (криниця, вежа, склад)
-        if (!set.discovered()) return;
+        if (!set.discovered() || !isExploring(player)) return;
         String[] plotIds = {"well_plaza", "watchtower", "warehouse"};
         List<DialogueManager.FragmentDef> frags = dialogueManager.fragments();
         for (int i = 0; i < Math.min(plotIds.length, frags.size()); i++) {
