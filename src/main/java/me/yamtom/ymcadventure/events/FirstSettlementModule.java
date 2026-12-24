@@ -503,7 +503,7 @@ public final class FirstSettlementModule implements EventModule, Listener {
     private void placeCommemorativeSign(World world, int cx, int cy, int cz, String settlementName, boolean restored) {
         int sx = cx + 1;
         int sz = cz - 1;
-        int sy = world.getHighestBlockYAt(sx, sz) + 1;
+        int sy = SettlementLocator.groundY(world, sx, sz) + 1;
         Block b = world.getBlockAt(sx, sy, sz);
         b.setType(Material.OAK_SIGN, false);
         if (b.getState() instanceof Sign sign) {

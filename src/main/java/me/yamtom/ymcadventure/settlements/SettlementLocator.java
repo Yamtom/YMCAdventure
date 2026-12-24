@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
+import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -29,6 +30,50 @@ import me.yamtom.ymcadventure.hooks.CoreProtectHook;
  * Підтримує асинхронне підвантаження чанків і радіусний CoreProtect-запит без блокування основного тіку.
  */
 public final class SettlementLocator {
+
+    private static final Set<String> CANOPY_EXACT = Set.of(
+            "mangrove_roots", "muddy_mangrove_roots", "bamboo", "bamboo_sapling",
+            "azalea", "flowering_azalea", "bee_nest", "vine", "cave_vines", "cave_vines_plant",
+            "moss_carpet", "snow", "short_grass", "tall_grass", "fern", "large_fern",
+            "dead_bush", "bush", "leaf_litter", "wildflowers",
+            "brown_mushroom_block", "red_mushroom_block", "mushroom_stem",
+            "sugar_cane", "cactus", "hanging_roots", "pale_hanging_moss",
+            "pink_petals", "lily_pad", "glow_lichen", "sculk_vein", "cobweb"
+    );
+
+    /**
+     * Повертає {@code true} для листя, стовбурів, гілля, грибних блоків, снігового шару
+     * та рослинності, які не мають вважатися поверхнею ґрунту при розміщенні споруд.
+     */
+    public static boolean isCanopyOrFoliage(String key) {
+        if (key == null || key.isEmpty()) return false;
+        if (CANOPY_EXACT.contains(key)) return true;
+        return key.endsWith("_leaves")
+                || key.endsWith("_log")
+                || key.endsWith("_wood")
+                || key.endsWith("_hyphae")
+                || key.endsWith("_stem")
+                || key.endsWith("_sapling")
+                || key.contains("mushroom");
+    }
+
+    /**
+     * Визначає реальну висоту ґрунту (або рідини), пропускаючи крони дерев, стовбури та рослинність.
+     */
+    public static int groundY(World world, int x, int z) {
+        int minY = world.getMinHeight();
+        int y = world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+        while (y > minY) {
+            Block b = world.getBlockAt(x, y, z);
+            Material type = b.getType();
+            if (type.isAir() || (!type.isSolid() && !b.isLiquid()) || isCanopyOrFoliage(type.getKey().getKey())) {
+                y--;
+                continue;
+            }
+            return y;
+        }
+        return minY;
+    }
 
     private EventConfig config;
     private final PersistenceManager persistence;
@@ -102,7 +147,7 @@ public final class SettlementLocator {
             }
         }
         loadChunksAsync(plugin, world, chunkKeys, () -> {
-            int centerY = world.getHighestBlockYAt(cx, cz);
+            int centerY = groundY(world, cx, cz);
             if (centerY >= 62 && centerY <= 118) {
                 Block top = world.getBlockAt(cx, centerY, cz);
                 if (!top.isLiquid() && top.getType() != Material.ICE && top.getType() != Material.LAVA) {
@@ -111,7 +156,7 @@ public final class SettlementLocator {
                     int liquids = 0;
                     for (int dx = -24; dx <= 24; dx += 12) {
                         for (int dz = -24; dz <= 24; dz += 12) {
-                            int y = world.getHighestBlockYAt(cx + dx, cz + dz);
+                            int y = groundY(world, cx + dx, cz + dz);
                             minY = Math.min(minY, y);
                             maxY = Math.max(maxY, y);
                             if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
@@ -144,7 +189,7 @@ public final class SettlementLocator {
         world.getChunkAtAsync(cx >> 4, cz >> 4).thenRun(() ->
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     if (!plugin.isEnabled()) return;
-                    int cy = world.getHighestBlockYAt(cx, cz);
+                    int cy = groundY(world, cx, cz);
                     findConflictAsync(plugin, world, cx, cy, cz, conflict -> {
                         if (conflict.isEmpty()) {
                             callback.accept(new int[]{cx, cy, cz});
@@ -161,7 +206,7 @@ public final class SettlementLocator {
         for (int[] p : candidatePoints(world)) {
             int cx = p[0];
             int cz = p[1];
-            int centerY = world.getHighestBlockYAt(cx, cz);
+            int centerY = groundY(world, cx, cz);
             if (centerY < 62 || centerY > 118) continue;
             Block top = world.getBlockAt(cx, centerY, cz);
             if (top.isLiquid() || top.getType() == Material.ICE || top.getType() == Material.LAVA) continue;
@@ -170,7 +215,7 @@ public final class SettlementLocator {
             int liquids = 0;
             for (int dx = -24; dx <= 24; dx += 12) {
                 for (int dz = -24; dz <= 24; dz += 12) {
-                    int y = world.getHighestBlockYAt(cx + dx, cz + dz);
+                    int y = groundY(world, cx + dx, cz + dz);
                     minY = Math.min(minY, y);
                     maxY = Math.max(maxY, y);
                     if (world.getBlockAt(cx + dx, y, cz + dz).isLiquid()) liquids++;
@@ -181,7 +226,7 @@ public final class SettlementLocator {
         }
         candidates.sort(Comparator.comparingInt(c -> c[0]));
         for (int[] c : candidates) {
-            int y = world.getHighestBlockYAt(c[1], c[2]);
+            int y = groundY(world, c[1], c[2]);
             if (findConflict(world, c[1], y, c[2]).isEmpty()) {
                 return new int[]{c[1], y, c[2]};
             }
@@ -302,7 +347,7 @@ public final class SettlementLocator {
     }
 
     private static int plotY(World world, int cy, int ox, int oz) {
-        return Math.max(cy - 2, Math.min(cy + 3, world.getHighestBlockYAt(ox + 3, oz + 3)));
+        return Math.max(cy - 2, Math.min(cy + 3, groundY(world, ox + 3, oz + 3)));
     }
 
     /**
@@ -347,7 +392,7 @@ public final class SettlementLocator {
     }
 
     private void placePathDot(World world, int x, int z) {
-        int y = world.getHighestBlockYAt(x, z);
+        int y = groundY(world, x, z);
         Block b = world.getBlockAt(x, y, z);
         if (b.getType() == Material.GRASS_BLOCK || b.getType() == Material.DIRT || b.getType() == Material.PODZOL) {
             int hash = Math.abs((x * 31 + z * 17) % 5);

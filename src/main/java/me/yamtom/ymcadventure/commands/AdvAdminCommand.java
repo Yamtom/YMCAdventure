@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -15,6 +16,7 @@ import me.yamtom.ymcadventure.core.EventScheduler;
 import me.yamtom.ymcadventure.core.JsonMini;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.events.FirstSettlementModule;
+import me.yamtom.ymcadventure.settlements.SettlementLocator;
 import me.yamtom.ymcadventure.settlements.SettlementState;
 
 /**
@@ -130,23 +132,36 @@ public final class AdvAdminCommand implements CommandExecutor, TabCompleter {
             try {
                 int x = Integer.parseInt(args[2]);
                 int z = Integer.parseInt(args[3]);
-                int y = world.getHighestBlockYAt(x, z);
                 boolean force = args.length >= 5 && "force".equalsIgnoreCase(args[4]);
-                if (force) {
-                    module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
-                    sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
+                PersistenceManager.SettlementRecord existing =
+                        persistence.loadSettlement(SettlementState.DEFAULT_SETTLEMENT_ID).orElse(null);
+                if (existing != null && existing.placedInitial() && !force) {
+                    sender.sendMessage("§cФорпост уже розміщено на (" + existing.centerX() + ", "
+                            + existing.centerY() + ", " + existing.centerZ() + ").");
+                    sender.sendMessage("§eПовторне перенесення не видаляє старі руїни автоматично. Якщо впевнені: "
+                            + "/advadmin settlement setcenter " + x + " " + z + " force");
                     return;
                 }
-                sender.sendMessage("§7Перевіряю ділянку (" + x + ", " + y + ", " + z + ")...");
-                module.locator().findConflictAsync(module.plugin(), world, x, y, z, conflict -> {
-                    if (conflict.isPresent()) {
-                        sender.sendMessage("§cТут є сліди гравців — " + conflict.get());
-                        sender.sendMessage("§eЯкщо це безпечно перезаписати: /advadmin settlement setcenter " + x + " " + z + " force");
-                        return;
-                    }
-                    module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
-                    sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
-                });
+                world.getChunkAtAsync(x >> 4, z >> 4).thenRun(() ->
+                        Bukkit.getScheduler().runTask(module.plugin(), () -> {
+                            if (!module.plugin().isEnabled()) return;
+                            int y = SettlementLocator.groundY(world, x, z);
+                            if (force) {
+                                module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
+                                sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
+                                return;
+                            }
+                            sender.sendMessage("§7Перевіряю ділянку (" + x + ", " + y + ", " + z + ")...");
+                            module.locator().findConflictAsync(module.plugin(), world, x, y, z, conflict -> {
+                                if (conflict.isPresent()) {
+                                    sender.sendMessage("§cТут є сліди гравців — " + conflict.get());
+                                    sender.sendMessage("§eЯкщо це безпечно перезаписати: /advadmin settlement setcenter " + x + " " + z + " force");
+                                    return;
+                                }
+                                module.locator().initializeOutpost(world, SettlementState.DEFAULT_SETTLEMENT_ID, x, y, z, Instant.now());
+                                sender.sendMessage("§aФорпост ініціалізовано вручну на (" + x + ", " + y + ", " + z + ").");
+                            });
+                        }));
             } catch (NumberFormatException e) {
                 sender.sendMessage("§cКоординати мають бути цілими числами.");
             }

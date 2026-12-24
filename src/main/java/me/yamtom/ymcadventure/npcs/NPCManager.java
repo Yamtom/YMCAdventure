@@ -23,6 +23,7 @@ import org.bukkit.event.vehicle.VehicleEnterEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.persistence.PersistentDataType;
+import me.yamtom.ymcadventure.settlements.SettlementLocator;
 import org.bukkit.plugin.java.JavaPlugin;
 import me.yamtom.ymcadventure.core.PersistenceManager;
 import me.yamtom.ymcadventure.core.PhaseManager;
@@ -130,7 +131,7 @@ public final class NPCManager implements Listener {
         int baseZ = settlement.centerZ() + (plot != null ? plot.dz() : 0);
         double x = baseX + profile.offsetX();
         double z = baseZ + profile.offsetZ();
-        int groundY = world.getHighestBlockYAt((int) Math.floor(x), (int) Math.floor(z));
+        int groundY = SettlementLocator.groundY(world, (int) Math.floor(x), (int) Math.floor(z));
         double y = Math.max(settlement.centerY(), groundY + 1.0);
         return new Location(world, x, y, z);
     }
