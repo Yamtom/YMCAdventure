@@ -327,7 +327,7 @@ contracts:
     title: "Night Watch"
     title_uk: "Нічна варта"
     category: ADVENTURE
-    phase: first_hearth
+    phase: remnants_of_the_past
     npc: pioneer
     type: HUNT
     description: "Коли сутеніє, відженіть тварюк від табору."
@@ -367,7 +367,7 @@ contracts:
     title: "The Old Road"
     title_uk: "Стара дорога"
     category: ADVENTURE
-    phase: first_hearth
+    phase: remnants_of_the_past
     npc: pioneer
     type: EXPEDITION
     description: "Пройдіть старою дорогою на північний схід і знайдіть дорожній знак."

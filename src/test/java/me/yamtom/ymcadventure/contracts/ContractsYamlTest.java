@@ -69,6 +69,11 @@ class ContractsYamlTest {
         }
 
         // Перевірка сюжетного ITEM_TURNIN квесту the_missing_supplies у GUI Інтенданта
+        // Перший етап триває 5 днів: крім пошуку й щоденника, там є полювання й експедиція
+        List<String> firstDays = cm.availableForPhase(pm, "remnants_of_the_past", "pioneer").stream()
+                .map(ContractDef::id).toList();
+        assertTrue(firstDays.containsAll(List.of("night_watch", "expedition_old_road")), firstDays.toString());
+
         List<ContractDef> qmFirstHearth = cm.availableForPhase(pm, "first_hearth", "quartermaster");
         ContractDef missingSupplies = qmFirstHearth.stream()
                 .filter(c -> "the_missing_supplies".equals(c.id()))
