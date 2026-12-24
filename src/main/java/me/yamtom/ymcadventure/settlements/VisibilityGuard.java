@@ -35,6 +35,23 @@ public final class VisibilityGuard {
         return !(requireUntrackedChunks && anyChunkTracked);
     }
 
+    /** Після доби очікування стадія ставиться навіть на очах, якщо ніхто не стоїть ближче цього. */
+    public static final double FORCED_DISTANCE = 48.0;
+    public static final long MAX_WAIT_SECONDS = 24 * 3600L;
+
+    public static boolean canForce(List<Double> playerDistances, long waitedSeconds) {
+        return waitedSeconds >= MAX_WAIT_SECONDS
+                && playerDistances.stream().allMatch(d -> d >= FORCED_DISTANCE);
+    }
+
+    public boolean canForcePlot(World world, int originX, int originZ, int sizeX, int sizeZ, long waitedSeconds) {
+        double centerX = originX + sizeX / 2.0;
+        double centerZ = originZ + sizeZ / 2.0;
+        return canForce(world.getPlayers().stream()
+                .map(p -> Math.hypot(p.getLocation().getX() - centerX, p.getLocation().getZ() - centerZ))
+                .toList(), waitedSeconds);
+    }
+
     public boolean canModifyPlot(World world, int originX, int originY, int originZ, int sizeX, int sizeZ) {
         double centerX = originX + sizeX / 2.0;
         double centerZ = originZ + sizeZ / 2.0;

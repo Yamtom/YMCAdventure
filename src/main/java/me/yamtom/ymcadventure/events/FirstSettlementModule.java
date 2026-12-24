@@ -545,6 +545,10 @@ public final class FirstSettlementModule implements EventModule, Listener {
         persistence.loadAllConstructions(SettlementState.DEFAULT_SETTLEMENT_ID).stream()
                 .filter(c -> "PAUSED_CONFLICT".equals(c.state()) && c.lastError() != null)
                 .forEach(c -> player.sendMessage("§eРоботу зупинено: §f" + c.lastError()));
+        if (persistence.loadAllConstructions(SettlementState.DEFAULT_SETTLEMENT_ID).stream()
+                .anyMatch(c -> "WAITING_HIDDEN".equals(c.state()))) {
+            player.sendMessage("§7Майстри готові взятися до роботи, але чекають, поки довкола стихне.");
+        }
 
         // Дієгетична підказка без чисел: що саме гальмує поселення
         Map<String, Integer> progress = settlement == null

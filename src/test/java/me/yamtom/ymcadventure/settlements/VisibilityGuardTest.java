@@ -18,6 +18,14 @@ class VisibilityGuardTest {
     }
 
     @Test
+    void forcesAfterADayUnlessSomeoneStandsOnTheSite() {
+        long day = VisibilityGuard.MAX_WAIT_SECONDS;
+        assertFalse(VisibilityGuard.canForce(List.of(90.0), day - 1));
+        assertTrue(VisibilityGuard.canForce(List.of(90.0), day));
+        assertFalse(VisibilityGuard.canForce(List.of(90.0, 20.0), day * 3));
+    }
+
+    @Test
     void allowsWithoutChunkTrackingWhenDisabled() {
         VisibilityGuard guard = new VisibilityGuard(128.0, false);
         assertFalse(guard.canModify(List.of(100.0), false, 160));

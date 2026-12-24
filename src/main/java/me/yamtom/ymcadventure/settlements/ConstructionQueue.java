@@ -316,6 +316,7 @@ public final class ConstructionQueue {
         if (opt.isEmpty()) return false;
         PersistenceManager.ConstructionRecord rec = opt.get();
         if (rec.stageIndex() >= STAGE_NAMES.length - 1) return false;
+        clearWaiting(rec);
         int nextStage = rec.stageIndex() + 1;
         placeImmediate(world, rec.projectId(), rec.structureType(),
                 rec.originX(), rec.originY(), rec.originZ(), rec.rotation(), nextStage, now);
@@ -362,7 +363,9 @@ public final class ConstructionQueue {
     private void tryStartBuild(World world, PersistenceManager.ConstructionRecord rec, Instant now) {
         try {
             NbtStructureLoader.StructureData data = loadStructure(rec.structureType(), rec.targetStage());
-            if (!visibilityGuard.canModifyPlot(world, rec.originX(), rec.originY(), rec.originZ(), data.sizeX(), data.sizeZ())) {
+            if (!visibilityGuard.canModifyPlot(world, rec.originX(), rec.originY(), rec.originZ(), data.sizeX(), data.sizeZ())
+                    && !visibilityGuard.canForcePlot(world, rec.originX(), rec.originZ(), data.sizeX(), data.sizeZ(),
+                            waitedSeconds(rec, now))) {
                 persistence.saveConstruction(copyWithState(rec, "WAITING_HIDDEN", now.getEpochSecond() + config.retryDelaySeconds(), null));
                 return;
             }
@@ -377,6 +380,7 @@ public final class ConstructionQueue {
                         + "§e. Приберіть це, і вони продовжать."));
                 return;
             }
+            clearWaiting(rec);
             List<NbtStructureLoader.PlacedBlock> ordered = data.orderedForPlacement();
             ActiveBatch batch = new ActiveBatch(rec, ordered, rec.stepCursor(), data.sizeX(), data.sizeZ());
             activeBatches.put(rec.projectId(), batch);
@@ -503,6 +507,35 @@ public final class ConstructionQueue {
             }
         }
         persistence.savePlotSnapshot(projectId, JsonMini.toJson(snap), now.getEpochSecond());
+    }
+
+    private static final String WAIT_PREFIX = "wait:";
+
+    /** Скільки стадія вже чекає на тишу; відлік зберігається в базі, тож переживає перезапуск. */
+    private long waitedSeconds(PersistenceManager.ConstructionRecord rec, Instant now) {
+        PersistenceManager.SettlementRecord s = persistence.loadSettlement(rec.settlementId()).orElse(null);
+        if (s == null) return 0;
+        Map<String, Integer> progress = JsonMini.readIntMap(s.phaseProgressJson());
+        Integer since = progress.get(WAIT_PREFIX + rec.projectId());
+        if (since != null) return now.getEpochSecond() - since;
+        progress.put(WAIT_PREFIX + rec.projectId(), (int) now.getEpochSecond());
+        saveProgress(s, progress);
+        return 0;
+    }
+
+    private void clearWaiting(PersistenceManager.ConstructionRecord rec) {
+        PersistenceManager.SettlementRecord s = persistence.loadSettlement(rec.settlementId()).orElse(null);
+        if (s == null) return;
+        Map<String, Integer> progress = JsonMini.readIntMap(s.phaseProgressJson());
+        if (progress.remove(WAIT_PREFIX + rec.projectId()) != null) saveProgress(s, progress);
+    }
+
+    private void saveProgress(PersistenceManager.SettlementRecord s, Map<String, Integer> progress) {
+        persistence.saveSettlement(new PersistenceManager.SettlementRecord(
+                s.settlementId(), s.name(), s.world(), s.centerX(), s.centerY(), s.centerZ(),
+                s.discovered(), s.discoveredUtc(), s.discoveredByUuid(),
+                s.storageJson(), JsonMini.toJson(progress), s.unlockedNpcsJson(), s.placedInitial()
+        ));
     }
 
     private static PersistenceManager.ConstructionRecord copyWithState(

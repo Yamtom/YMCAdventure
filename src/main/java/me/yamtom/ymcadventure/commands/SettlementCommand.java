@@ -156,6 +156,13 @@ public final class SettlementCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("Ця команда доступна лише для гравців.");
             return;
         }
+        // Інакше хроніку забрали б у перші дні: з неповним списком учасників і без шансу оновити
+        EventLifecycleState lifecycle = persistence.loadEventState(module.id())
+                .map(PersistenceManager.EventStateRecord::lifecycleState).orElse(EventLifecycleState.SCHEDULED);
+        if (lifecycle != EventLifecycleState.EPILOGUE && lifecycle != EventLifecycleState.PERSISTENT) {
+            player.sendMessage("§eНагороди Засновників вручать після заснування поселення, з 3 лютого.");
+            return;
+        }
         int thresh = module.config().participationThreshold();
         if (!module.rewardManager().isEligibleForFounderRewards(player.getUniqueId())) {
             int done = persistence.countPlayerCompletions(player.getUniqueId());
